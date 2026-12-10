@@ -28,7 +28,7 @@ def setup_logging(args) -> None:
     con.setLevel(logging.DEBUG if args.verbose else logging.INFO)
     con.setFormatter(logging.Formatter("%(message)s"))
     root.addHandler(con)
-    if args.trace:
+    if getattr(args, "trace", None):
         fh = logging.FileHandler(args.trace, mode="w", encoding="utf-8")
         fh.setLevel(logging.DEBUG)
         fh.setFormatter(logging.Formatter("%(asctime)s.%(msecs)03d %(name)-14s %(message)s", "%H:%M:%S"))
@@ -212,6 +212,68 @@ def cmd_scan(args) -> int:
         proof = f"{base}_proof.png"
         write_png(proof, gamma_8bit(rgb, 65535 if rgb.dtype == np.uint16 else 255))
         print(f"Saved quick-look proof: {proof}")
+    if args.dust:
+        clean_and_save(rgb, ir, f"{base}_clean{ext or '.tif'}", dpi=g.real_resx, description=desc,
+                       sensitivity=args.sensitivity, save_mask=args.save_mask, proof=args.jpeg_proof)
+    return 0
+
+
+def clean_and_save(rgb, ir, out_path, dpi=None, description="", sensitivity=1.0,
+                   save_mask=False, proof=False) -> float:
+    """Run IR dust removal and write the cleaned TIFF (plus optional mask / proof). Returns masked fraction."""
+    from .dust import DustParams, remove_dust
+
+    t0 = time.time()
+    cleaned, res = remove_dust(rgb, ir, DustParams.for_sensitivity(sensitivity))
+    base, _ = _out_paths(out_path)
+    write_tiff(out_path, np.ascontiguousarray(cleaned), dpi=dpi,
+               description=(description + "; " if description else "") + "infrared dust removal")
+    print(f"Dust removal: {res.fraction * 100:.2f}% of the film area corrected in {time.time() - t0:.1f} s")
+    print(f"Saved cleaned scan: {out_path}")
+    if save_mask:
+        mask_path = f"{base}_mask.png"
+        write_png(mask_path, (res.mask * 255).astype(np.uint8))
+        print(f"Saved dust mask: {mask_path}")
+    if proof:
+        proof_path = f"{base}_proof.png"
+        write_png(proof_path, gamma_8bit(cleaned, 65535 if cleaned.dtype == np.uint16 else 255))
+        print(f"Saved quick-look proof: {proof_path}")
+    return res.fraction
+
+
+def cmd_clean(args) -> int:
+    import tifffile
+
+    base, ext = _out_paths(args.input)
+    ir_path = args.ir or f"{base}_ir{ext or '.tif'}"
+    if not os.path.exists(ir_path):
+        print(f"Error: infrared file {ir_path} not found (scan with --infrared, or pass --ir).", file=sys.stderr)
+        return 2
+    rgb = tifffile.imread(args.input)
+    ir = tifffile.imread(ir_path)
+    if rgb.ndim != 3 or rgb.shape[2] < 3:
+        print(f"Error: {args.input} is not an RGB image.", file=sys.stderr)
+        return 2
+    rgb = rgb[..., :3]
+    if ir.ndim == 3:
+        ir = ir[..., 0]
+    if rgb.shape[:2] != ir.shape:
+        print(f"Error: image {rgb.shape[1]}x{rgb.shape[0]} and infrared {ir.shape[1]}x{ir.shape[0]} differ in size.",
+              file=sys.stderr)
+        return 2
+    out = args.out or f"{base}_clean{ext or '.tif'}"
+    dpi = None
+    with tifffile.TiffFile(args.input) as tf:
+        page = tf.pages[0]
+        desc = page.description or ""
+        if desc.startswith("{"):   # tifffile's own JSON shape metadata, not a scan description
+            desc = ""
+        xres = page.tags.get("XResolution")
+        if xres is not None:
+            num, den = xres.value
+            dpi = int(round(num / den)) if den else None
+    clean_and_save(rgb, ir, out, dpi=dpi, description=desc, sensitivity=args.sensitivity,
+                   save_mask=args.save_mask, proof=args.jpeg_proof)
     return 0
 
 
@@ -263,12 +325,32 @@ def make_parser() -> argparse.ArgumentParser:
     sc.add_argument("--ae", action="store_true", help="scanner auto-exposure before scanning")
     sc.add_argument("--aewb", action="store_true", help="scanner auto-exposure with white balance")
     sc.add_argument("--proof", dest="jpeg_proof", action="store_true", help="also write a gamma-corrected 8-bit PNG proof")
+    sc.add_argument("--dust", action="store_true",
+                    help="infrared dust removal: also write <name>_clean.tif (implies --infrared)")
+    dust_opts(sc)
     sc.set_defaults(func=cmd_scan)
+
+    cl = sub.add_parser("clean", help="infrared dust removal on an existing scan (uses <name>_ir.tif)")
+    cl.add_argument("input", help="RGB TIFF from 'scan --infrared'")
+    cl.add_argument("--ir", help="infrared TIFF (default: <input>_ir.tif)")
+    cl.add_argument("-o", "--out", help="output TIFF (default: <input>_clean.tif)")
+    cl.add_argument("--proof", dest="jpeg_proof", action="store_true", help="also write an 8-bit PNG proof of the result")
+    cl.add_argument("-v", "--verbose", action="store_true", help=argparse.SUPPRESS)
+    dust_opts(cl)
+    cl.set_defaults(func=cmd_clean)
     return p
+
+
+def dust_opts(sp) -> None:
+    sp.add_argument("--sensitivity", type=float, default=1.0,
+                    help="dust detection sensitivity: above 1 catches fainter marks, below 1 is more cautious (default 1)")
+    sp.add_argument("--save-mask", action="store_true", help="also write the dust mask as <name>_clean_mask.png")
 
 
 def main(argv=None) -> int:
     args = make_parser().parse_args(argv)
+    if getattr(args, "dust", False):
+        args.infrared = True
     setup_logging(args)
     try:
         return args.func(args)
@@ -277,7 +359,7 @@ def main(argv=None) -> int:
         return 3
     except (CoolscanError, TransportError) as e:
         log.error("Error: %s", e)
-        if not args.trace:
+        if not getattr(args, "trace", None):
             log.error("Re-run with --trace trace.log to capture the full USB conversation.")
         return 2
     except KeyboardInterrupt:
