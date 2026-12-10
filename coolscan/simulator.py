@@ -1,0 +1,303 @@
+"""A simulated LS-40 that speaks the USB framing, for testing without hardware.
+
+It follows the protocol as the SANE coolscan3 backend uses it and is strict:
+an out-of-sequence transfer raises, so a framing mistake in the host code
+shows up immediately. The image it returns is synthetic.
+"""
+
+from __future__ import annotations
+
+import logging
+
+import numpy as np
+
+from .transport import Transport
+
+log = logging.getLogger("coolscan.sim")
+
+DATA_IN = {0x12, 0x25, 0x28, 0xE1}
+DATA_OUT = {0x15, 0x24, 0x2A, 0xE0, 0x1B}
+CDB_LEN = {0x00: 6, 0x12: 6, 0x15: 6, 0x16: 6, 0x17: 6, 0x1B: 6, 0xC0: 6, 0xC1: 6,
+           0x24: 10, 0x25: 10, 0x28: 10, 0x2A: 10, 0xE0: 10, 0xE1: 10}
+
+
+class SimulatorError(AssertionError):
+    pass
+
+
+class SimulatedLS40(Transport):
+    # plausible LS-40 numbers (real values come from the device's inquiry page)
+    RES_MAX = 2900
+    RES_MIN = 290 // 2  # gives a resolution list down to 145 dpi
+    BOUNDARY_X = 2900   # ~25.4 mm across the film
+    BOUNDARY_Y = 4250   # ~37 mm along the film
+    MAXBITS = 12
+
+    DEFAULT_EXPOSURE = {1: 120000, 2: 120000, 3: 100000}
+
+    def __init__(self, film: bool = True, n_frames: int = 1, busy_polls: int = 2, brightness: float = 1.0):
+        self.brightness = brightness  # >1 makes the default exposure clip, like a real bright slide
+        self.film = film
+        self.n_frames = n_frames
+        self.busy_polls = busy_polls
+        self._busy = 0
+        self.state = "idle"
+        self.cdb = b""
+        self.pending_in = b""
+        self.sense = (0, 0, 0, 0)
+        self.windows: dict[int, dict] = {}
+        self.exposure = {1: 120000, 2: 120000, 3: 100000, 9: 0}
+        self.focus = 500
+        self.scan = None
+        self.log: list[tuple[str, bytes]] = []
+        self.reserved = False
+        self.lut_colors = set()
+
+    # ---------------------------------------------------------------- transport
+    def write(self, data: bytes) -> None:
+        data = bytes(data)
+        self.log.append(("out", data))
+        if self.state == "idle":
+            op = data[0]
+            if op not in CDB_LEN or len(data) != CDB_LEN[op]:
+                raise SimulatorError(f"bad CDB {data.hex(' ')}")
+            self.cdb = data
+            self.state = "cmd"
+        elif self.state == "cmd":
+            if data != b"\xd0":
+                raise SimulatorError(f"expected phase check 0xd0, got {data.hex(' ')}")
+            op = self.cdb[0]
+            if op in DATA_OUT:
+                self.phase = 2
+            elif op in DATA_IN:
+                self.phase = 3
+            else:
+                self.phase = 1
+            self.state = "phase"
+        elif self.state == "data_out":
+            exp = self._out_len(self.cdb)
+            if len(data) != exp:
+                raise SimulatorError(f"opcode 0x{self.cdb[0]:02x}: data-out {len(data)} bytes, expected {exp}")
+            self._execute(self.cdb, data)
+            self.state = "status"
+        else:
+            raise SimulatorError(f"unexpected write in state {self.state}: {data[:16].hex(' ')}")
+
+    def read(self, size: int) -> bytes:
+        if self.state == "phase":
+            if size != 1:
+                raise SimulatorError("phase read must be 1 byte")
+            p = self.phase
+            if p == 2:
+                self.state = "data_out"
+            elif p == 3:
+                self.pending_in = self._execute(self.cdb, b"")
+                self.state = "data_in"
+            else:
+                self._execute(self.cdb, b"")
+                self.state = "status"
+            return bytes([p])
+        if self.state == "data_in":
+            want = self._in_len(self.cdb)
+            if size != want:
+                raise SimulatorError(f"opcode 0x{self.cdb[0]:02x}: host asked {size} bytes, expected {want}")
+            self.state = "status"
+            out, self.pending_in = self.pending_in, b""
+            return out
+        if self.state == "status":
+            if size != 8:
+                raise SimulatorError("status read must be 8 bytes")
+            k, asc, ascq, info = self.sense
+            self.state = "idle"
+            return bytes([0, k, asc, ascq, info, 0, 0, 0])
+        raise SimulatorError(f"unexpected read of {size} in state {self.state}")
+
+    # ---------------------------------------------------------------- helpers
+    @staticmethod
+    def _len24(cdb):
+        return (cdb[6] << 16) | (cdb[7] << 8) | cdb[8]
+
+    def _out_len(self, cdb):
+        op = cdb[0]
+        if op in (0x15, 0x1B):
+            return cdb[4]
+        return self._len24(cdb)
+
+    def _in_len(self, cdb):
+        op = cdb[0]
+        if op == 0x12:
+            return cdb[4]
+        if op == 0xE1:
+            return 13
+        return self._len24(cdb)
+
+    def _ok(self):
+        self.sense = (0, 0, 0, 0)
+
+    # ---------------------------------------------------------------- commands
+    def _execute(self, cdb: bytes, data: bytes) -> bytes:
+        op = cdb[0]
+        self._ok()
+        if op == 0x00:  # TEST UNIT READY
+            if self._busy > 0:
+                self._busy -= 1
+                self.sense = (2, 0x04, 0x01, 0)
+            elif not self.film:
+                self.sense = (2, 0x3A, 0, 0)
+            return b""
+        if op == 0x12:
+            if cdb[1] & 1:
+                return self._inquiry_page(cdb[2])[: cdb[4]]
+            r = bytearray(36)
+            r[8:16] = b"Nikon   "
+            r[16:32] = b"LS-40 ED        "
+            r[32:36] = b"1.02"
+            return bytes(r[: cdb[4]])
+        if op == 0x15:
+            if len(data) != 20 or int.from_bytes(data[16:18], "big") != self.RES_MAX:
+                raise SimulatorError("mode select: bad parameter list")
+            return b""
+        if op == 0x16:
+            self.reserved = True
+            return b""
+        if op == 0x17:
+            self.reserved = False
+            return b""
+        if op == 0xE0:
+            sub = cdb[2]
+            if sub == 0xC1:
+                self.focus = int.from_bytes(data[1:5], "big")
+            elif sub == 0xA0:
+                self.focus = 731  # pretend autofocus found something
+                self._busy = self.busy_polls
+            elif sub in (0xD0, 0xD1, 0x80):
+                self._busy = self.busy_polls
+                if sub == 0xD0:
+                    self.film = False
+            return b""
+        if op == 0xC1:
+            return b""
+        if op == 0xE1:
+            r = bytearray(13)
+            r[1:5] = self.focus.to_bytes(4, "big")
+            return bytes(r)
+        if op == 0x2A:
+            dtc = cdb[2]
+            if dtc == 0x88:
+                n = int.from_bytes(data[0:2], "big")
+                if n != len(data) or data[2] != self.n_frames:
+                    raise SimulatorError("set boundary: bad length/frames")
+            elif dtc == 0x03:
+                if len(data) != 2 * (1 << self.MAXBITS):
+                    raise SimulatorError("LUT size mismatch")
+                self.lut_colors.add(cdb[4])
+            return b""
+        if op == 0x24:
+            if len(data) != 0x3A or data[7] != 0x32:
+                raise SimulatorError("set window: bad descriptor")
+            color = data[8]
+            win = {
+                "resx": int.from_bytes(data[10:12], "big"),
+                "resy": int.from_bytes(data[12:14], "big"),
+                "x": int.from_bytes(data[14:18], "big"),
+                "y": int.from_bytes(data[18:22], "big"),
+                "w": int.from_bytes(data[22:26], "big"),
+                "h": int.from_bytes(data[26:30], "big"),
+                "depth": data[34],
+                "samples": (data[48] >> 4) + 1,
+                "positive": data[49] & 1,
+                "kind": data[50],
+                "exposure": int.from_bytes(data[54:58], "big"),
+            }
+            if win["depth"] not in (8, self.MAXBITS):
+                raise SimulatorError(f"unsupported depth {win['depth']}")
+            if win["x"] + win["w"] > self.BOUNDARY_X:
+                raise SimulatorError("window exceeds boundary")
+            self.windows[color] = win
+            if color != 9 and win["kind"] == 0x01:
+                self.exposure[color] = win["exposure"]
+            return b""
+        if op == 0x25:
+            color = cdb[5]
+            if color not in (1, 2, 3):  # real LS-40 behaviour
+                self.sense = (5, 0x24, 0, 0)
+                return bytes(58)
+            r = bytearray(58)
+            r[54:58] = self.exposure.get(color, 0).to_bytes(4, "big")
+            return bytes(r)
+        if op == 0x1B:
+            colors = list(data)
+            missing = [c for c in colors if c not in self.windows]
+            if missing:
+                raise SimulatorError(f"scan started without window for colours {missing}")
+            w = self.windows[colors[0]]
+            if w["kind"] in (0x20, 0x40):  # auto-exposure pass
+                self.exposure.update({1: 98000, 2: 105000, 3: 131000})
+                return b""
+            pitch = self.RES_MAX // w["resx"]
+            self.scan = {
+                "colors": colors,
+                "width": w["w"] // pitch,
+                "height": w["h"] // pitch,
+                "depth": w["depth"],
+                "samples": w["samples"],
+                "line": 0,
+                "y0": w["y"],
+            }
+            return b""
+        if op == 0x28:
+            if self.scan is None:
+                raise SimulatorError("READ without an active scan")
+            return self._make_line(self._len24(cdb))
+        if op == 0xC0:
+            self.scan = None
+            return b""
+        raise SimulatorError(f"unhandled opcode 0x{op:02x}")
+
+    def _inquiry_page(self, page: int) -> bytes:
+        if page != 0xC1:
+            return bytes(4)
+        r = bytearray(90)
+        r[3] = len(r) - 4
+        w16 = lambda o, v: r.__setitem__(slice(o, o + 2), v.to_bytes(2, "big"))
+        w32 = lambda o, v: r.__setitem__(slice(o, o + 4), v.to_bytes(4, "big"))
+        w16(18, self.RES_MAX); w16(20, self.RES_MAX); w16(22, self.RES_MIN)
+        w32(36, self.BOUNDARY_X)
+        w16(40, self.RES_MAX); w16(42, self.RES_MAX); w16(44, self.RES_MIN)
+        w32(58, self.BOUNDARY_Y)
+        r[75] = self.n_frames
+        w16(76, 0); w16(78, 1000)
+        r[82] = self.MAXBITS
+        return bytes(r)
+
+    def _make_line(self, nbytes: int) -> bytes:
+        s = self.scan
+        W, depth, samples = s["width"], s["depth"], s["samples"]
+        y = s["line"]
+        s["line"] += 1
+        maxv = (1 << depth) - 1
+        x = np.arange(W, dtype=np.float64)
+        fy = y / max(1, s["height"] - 1)
+        planes = []
+        for c in s["colors"]:
+            if c == 9:  # infrared: bright with a few dark "dust" spots
+                v = np.full(W, 0.9)
+                for cx, cy, rad in ((0.3, 0.3, 0.01), (0.7, 0.6, 0.02)):
+                    d = np.hypot(x / W - cx, fy - cy)
+                    v[d < rad] = 0.1
+            else:
+                k = {1: 0, 2: 1, 3: 2}[c]
+                v = 0.5 + 0.45 * np.sin(2 * np.pi * (x / W * (k + 1) + fy))
+                v = v * self.brightness * self.windows[c]["exposure"] / self.DEFAULT_EXPOSURE[c]
+            planes.append(np.clip(np.round(v * maxv), 0, maxv).astype(np.int64))
+        out = bytearray()
+        odd = 1 if (depth == 8 and W & 1) else 0
+        for _ in range(samples):
+            for p in planes:
+                if depth == 8:
+                    out += bytes(odd) + p.astype(np.uint8).tobytes()
+                else:
+                    out += p.astype(">u2").tobytes()
+        if len(out) != nbytes:
+            raise SimulatorError(f"READ asked for {nbytes} bytes, a line is {len(out)}")
+        return bytes(out)

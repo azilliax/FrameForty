@@ -1,0 +1,20 @@
+[build-system]
+requires = ["setuptools>=64"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "coolscan-test"
+version = "0.2.0"
+description = "Test application for Nikon Coolscan IV ED (LS-40) and related USB film scanners, via libusb"
+requires-python = ">=3.9"
+license = { text = "GPL-2.0-only" }
+dependencies = ["pyusb>=1.2", "libusb-package>=1.0.26", "numpy>=1.24", "tifffile>=2023.1", "pillow>=10.0"]
+
+[project.optional-dependencies]
+test = ["pytest"]
+
+[project.scripts]
+coolscan = "coolscan.cli:main"
+
+[tool.setuptools]
+packages = ["coolscan"]

@@ -1,0 +1,160 @@
+"""Protocol and decoding tests against the simulated LS-40 (no hardware needed)."""
+
+import numpy as np
+import pytest
+
+from coolscan.imaging import decode_line
+from coolscan.protocol import Coolscan, NoFilmError, ScanSettings
+from coolscan.simulator import SimulatedLS40, SimulatorError
+
+
+def make(**kw):
+    sim = SimulatedLS40(**kw)
+    cs = Coolscan(sim, poll_s=0.0)
+    cs.open()
+    return sim, cs
+
+
+def scan_all(cs, s):
+    g = cs.start(s)
+    rows = [decode_line(cs.read_line(g, s), g, s.samples_per_scan) for _ in range(g.height)]
+    cs.finish()
+    return np.stack(rows), g
+
+
+def test_identify():
+    sim, cs = make()
+    assert cs.info.model == "LS40"
+    assert cs.info.maxbits == 12
+    assert cs.info.resx_max == 2900
+    assert sim.reserved
+    cs.close()
+    assert not sim.reserved
+
+
+def test_16bit_values_are_shifted_to_full_range():
+    sim, cs = make()
+    s = ScanSettings(depth=12, resolution=725)
+    img, g = scan_all(cs, s)
+    assert img.dtype == np.uint16
+    assert g.shift_bits == 4
+    assert img.shape == (g.height, g.width, 3)
+    # every value must be a 12-bit value shifted left by 4
+    assert np.all(img % 16 == 0)
+    assert img.max() > 60000
+
+
+def test_8bit_odd_width_padding():
+    sim, cs = make()
+    # choose a window that yields an odd pixel width at 8 bits
+    s = ScanSettings(preview=False, depth=8, resolution=2900, xmin=0, xmax=100, ymin=0, ymax=9)
+    img, g = scan_all(cs, s)
+    assert g.width == 101 and g.odd_padding == 1
+    # compare against what the simulator generated for the first line
+    x = np.arange(g.width)
+    expected_r = np.clip(np.round((0.5 + 0.45 * np.sin(2 * np.pi * (x / g.width))) * 255), 0, 255)
+    assert np.array_equal(img[0, :, 0], expected_r.astype(np.uint8))
+
+
+def test_infrared_channel():
+    sim, cs = make()
+    s = ScanSettings(depth=12, resolution=290, infrared=True)
+    img, g = scan_all(cs, s)
+    assert img.shape[2] == 4
+    assert sim.windows[9]["exposure"] == 0
+    ir = img[:, :, 3]
+    assert ir.min() < ir.max() * 0.3  # dust spots present
+
+
+def test_preview_never_reads_infrared():
+    sim, cs = make()
+    s = ScanSettings(preview=True, infrared=True)
+    img, g = scan_all(cs, s)
+    assert g.n_colors == 3 and img.dtype == np.uint8
+
+
+def test_multisample_average():
+    sim, cs = make()
+    s = ScanSettings(depth=12, resolution=1450, samples_per_scan=4)
+    img, g = scan_all(cs, s)
+    assert sim.windows[1]["samples"] == 4
+    assert np.all(img % 16 == 0)
+
+
+def test_negative_flag_and_autoexposure():
+    sim, cs = make()
+    s = ScanSettings(preview=True, negative=True, aewb=True)
+    img, g = scan_all(cs, s)
+    assert sim.windows[1]["positive"] == 0
+    assert g.exposure[3] == 131000
+
+
+def test_autofocus_updates_focus():
+    sim, cs = make()
+    s = ScanSettings(preview=True, autofocus=True)
+    scan_all(cs, s)
+    assert cs.focus == 731
+
+
+def test_strip_adapter_frame_offset():
+    sim, cs = make(n_frames=6)
+    s = ScanSettings(preview=True, frame=3)
+    g = cs.geometry(s)
+    assert g.yoffset == 2 * cs.info.frame_offset
+
+
+def test_no_film():
+    sim, cs = make(film=False)
+    with pytest.raises(NoFilmError):
+        cs.start(ScanSettings(preview=True))
+
+
+def test_cancel_mid_scan():
+    sim, cs = make()
+    s = ScanSettings(preview=True)
+    g = cs.start(s)
+    cs.read_line(g, s)
+    cs.cancel()
+    assert sim.scan is None
+    cs.close()
+
+
+def test_simulator_rejects_bad_framing():
+    sim = SimulatedLS40()
+    sim.write(bytes(6))
+    with pytest.raises(SimulatorError):
+        sim.write(b"\x00")  # should have been the 0xd0 phase check
+
+
+def test_get_window_not_sent_for_infrared():
+    """Regression: the LS-40 rejects 0x25 for colour 9 (sense 05-24)."""
+    sim, cs = make()
+    s = ScanSettings(depth=12, resolution=290, infrared=True, autofocus=True, aewb=True)
+    scan_all(cs, s)
+    sent = [d for kind, d in sim.log if kind == "out" and len(d) == 10 and d[0] == 0x25]
+    assert sent and all(d[5] in (1, 2, 3) for d in sent)
+
+
+def test_focus_is_kept_when_not_autofocusing():
+    """Regression: without autofocus the scan used to send focus position 0."""
+    sim, cs = make()
+    sim.focus = 160
+    scan_all(cs, ScanSettings(depth=12, resolution=290))
+    assert sim.focus == 160
+
+
+def test_metering_removes_clipping():
+    from coolscan.metering import clipped_fraction, meter_exposure
+
+    sim, cs = make(brightness=1.6)
+    s = ScanSettings(depth=12, resolution=725)
+    img, g = scan_all(cs, s)
+    assert max(clipped_fraction(img, 65535)) > 0.05  # default exposure clips
+
+    s2 = ScanSettings(depth=12, resolution=725)
+    s2.exposure_rgb = meter_exposure(cs, s2)
+    img2, g2 = scan_all(cs, s2)
+    assert max(clipped_fraction(img2, 65535)) == 0.0
+    assert img2.max() > 0.8 * 65535  # but still uses most of the range
+    r, gr, b = s2.exposure_rgb
+    assert abs(r / b - 1.2) < 1e-6  # lamp balance kept
