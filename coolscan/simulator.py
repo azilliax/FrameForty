@@ -35,8 +35,10 @@ class SimulatedLS40(Transport):
 
     DEFAULT_EXPOSURE = {1: 120000, 2: 120000, 3: 100000}
 
-    def __init__(self, film: bool = True, n_frames: int = 1, busy_polls: int = 2, brightness: float = 1.0):
+    def __init__(self, film: bool = True, n_frames: int = 1, busy_polls: int = 2, brightness: float = 1.0,
+                 channel_gain: tuple[float, float, float] = (1.0, 1.0, 1.0)):
         self.brightness = brightness  # >1 makes the default exposure clip, like a real bright slide
+        self.channel_gain = channel_gain  # per-channel transmission, e.g. a faded slide with a weak blue
         self.film = film
         self.n_frames = n_frames
         self.busy_polls = busy_polls
@@ -288,7 +290,7 @@ class SimulatedLS40(Transport):
             else:
                 k = {1: 0, 2: 1, 3: 2}[c]
                 v = 0.5 + 0.45 * np.sin(2 * np.pi * (x / W * (k + 1) + fy))
-                v = v * self.brightness * self.windows[c]["exposure"] / self.DEFAULT_EXPOSURE[c]
+                v = v * self.brightness * self.channel_gain[k] * self.windows[c]["exposure"] / self.DEFAULT_EXPOSURE[c]
             planes.append(np.clip(np.round(v * maxv), 0, maxv).astype(np.int64))
         out = bytearray()
         odd = 1 if (depth == 8 and W & 1) else 0

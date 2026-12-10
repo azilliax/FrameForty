@@ -143,7 +143,7 @@ def test_size_mismatch_is_rejected():
 
 # ------------------------------------------------------------ CLI
 
-def test_cli_clean_and_simulated_scan(tmp_path):
+def test_cli_process_dust_only_and_simulated_scan(tmp_path):
     import tifffile
     from coolscan.cli import main
 
@@ -151,15 +151,20 @@ def test_cli_clean_and_simulated_scan(tmp_path):
     src = tmp_path / "frame.tif"
     tifffile.imwrite(src, rgb, photometric="rgb", resolution=(2900, 2900), resolutionunit="INCH")
     tifffile.imwrite(tmp_path / "frame_ir.tif", ir)
-    assert main(["clean", str(src), "--save-mask"]) == 0
-    out = tifffile.imread(tmp_path / "frame_clean.tif")
+    assert main(["process", str(src), "--no-color", "--save-mask"]) == 0
+    out = tifffile.imread(tmp_path / "frame_final.tif")
     assert out.shape == rgb.shape
-    assert (tmp_path / "frame_clean_mask.png").exists()
+    assert (tmp_path / "frame_final_mask.png").exists()
+    # dust only: still linear, untouched outside the dust
+    assert np.array_equal(out[~dust.dilate(truth, 4)], rgb[~dust.dilate(truth, 4)])
 
-    # missing IR file is a clear error, not a crash
+    # dust removal without an IR file is a clear error, not a crash
     tifffile.imwrite(tmp_path / "lonely.tif", rgb, photometric="rgb")
-    assert main(["clean", str(tmp_path / "lonely.tif")]) == 2
+    assert main(["process", str(tmp_path / "lonely.tif")]) == 2
+    # ... but colour correction alone works without IR
+    assert main(["process", str(tmp_path / "lonely.tif"), "--no-dust"]) == 0
+    assert (tmp_path / "lonely_final.tif").exists()
 
-    # scan --dust implies --infrared and writes the cleaned copy
+    # scan --dust implies --infrared and writes the processed copy
     assert main(["scan", "--simulate", "--dust", "--dpi", "725", "-o", str(tmp_path / "s.tif")]) == 0
-    assert (tmp_path / "s_ir.tif").exists() and (tmp_path / "s_clean.tif").exists()
+    assert (tmp_path / "s_ir.tif").exists() and (tmp_path / "s_final.tif").exists()

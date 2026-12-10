@@ -137,7 +137,10 @@ def run_scan(cs: Coolscan, s: ScanSettings, args):
     if not s.preview:
         s.depth = 8 if args.depth == "8" else i.maxbits
     if args.meter and not (args.exposure or s.ae or s.aewb):
-        s.exposure_rgb = meter_exposure(cs, s)
+        balance = getattr(args, "meter_balance", None)
+        if balance is None:
+            balance = bool(getattr(args, "color", False))
+        s.exposure_rgb = meter_exposure(cs, s, balance=balance)
         s.exposure = 1.0
     g = cs.start(s)
     log.info("Scanning %d x %d px at %d dpi, %d-bit, %d channel(s)%s",
@@ -212,56 +215,84 @@ def cmd_scan(args) -> int:
         proof = f"{base}_proof.png"
         write_png(proof, gamma_8bit(rgb, 65535 if rgb.dtype == np.uint16 else 255))
         print(f"Saved quick-look proof: {proof}")
-    if args.dust:
-        clean_and_save(rgb, ir, f"{base}_clean{ext or '.tif'}", dpi=g.real_resx, description=desc,
-                       sensitivity=args.sensitivity, save_mask=args.save_mask, proof=args.jpeg_proof)
+    if args.dust or args.color:
+        process_and_save(rgb, ir, f"{base}_final{ext or '.tif'}", dpi=g.real_resx, description=desc,
+                         dust=args.dust, color=args.color, sensitivity=args.sensitivity,
+                         strength=args.strength, saturation=args.saturation,
+                         save_mask=args.save_mask, proof=args.jpeg_proof)
     return 0
 
 
-def clean_and_save(rgb, ir, out_path, dpi=None, description="", sensitivity=1.0,
-                   save_mask=False, proof=False) -> float:
-    """Run IR dust removal and write the cleaned TIFF (plus optional mask / proof). Returns masked fraction."""
-    from .dust import DustParams, remove_dust
+def process_and_save(rgb, ir, out_path, *, dpi=None, description="", dust=True, color=True,
+                     sensitivity=1.0, strength=1.0, saturation=1.0, save_mask=False, proof=False) -> None:
+    """Dust removal and/or colour correction on a linear scan, written as <out_path>.
 
-    t0 = time.time()
-    cleaned, res = remove_dust(rgb, ir, DustParams.for_sensitivity(sensitivity))
+    With colour correction the output is 16-bit sRGB with an embedded sRGB profile;
+    with dust removal only it stays linear like the raw scan.
+    """
     base, _ = _out_paths(out_path)
-    write_tiff(out_path, np.ascontiguousarray(cleaned), dpi=dpi,
-               description=(description + "; " if description else "") + "infrared dust removal")
-    print(f"Dust removal: {res.fraction * 100:.2f}% of the film area corrected in {time.time() - t0:.1f} s")
-    print(f"Saved cleaned scan: {out_path}")
-    if save_mask:
+    img = rgb
+    notes = []
+    mask = None
+    if dust:
+        from .dust import DustParams, remove_dust
+
+        t0 = time.time()
+        img, res = remove_dust(img, ir, DustParams.for_sensitivity(sensitivity))
+        mask = res.mask
+        notes.append("infrared dust removal")
+        print(f"Dust removal: {res.fraction * 100:.2f}% of the film area corrected in {time.time() - t0:.1f} s")
+    icc = None
+    if color:
+        from .color import ColorParams, correct_color, srgb_icc_profile
+
+        t0 = time.time()
+        img, cres = correct_color(img, ir, ColorParams(strength=strength, saturation=saturation))
+        icc = srgb_icc_profile()
+        notes.append(f"colour correction: {cres.describe()}; sRGB")
+        print(f"Colour correction: {cres.describe()} ({time.time() - t0:.1f} s)")
+    desc = "; ".join(([description] if description else []) + notes)
+    write_tiff(out_path, np.ascontiguousarray(img), dpi=dpi, description=desc, icc=icc)
+    print(f"Saved processed scan: {out_path}" + (" (sRGB)" if color else " (linear)"))
+    if save_mask and mask is not None:
         mask_path = f"{base}_mask.png"
-        write_png(mask_path, (res.mask * 255).astype(np.uint8))
+        write_png(mask_path, (mask * 255).astype(np.uint8))
         print(f"Saved dust mask: {mask_path}")
     if proof:
         proof_path = f"{base}_proof.png"
-        write_png(proof_path, gamma_8bit(cleaned, 65535 if cleaned.dtype == np.uint16 else 255))
+        full = 65535 if img.dtype == np.uint16 else 255
+        p8 = (img.astype(np.uint32) * 255 // full).astype(np.uint8) if color else gamma_8bit(img, full)
+        write_png(proof_path, p8)
         print(f"Saved quick-look proof: {proof_path}")
-    return res.fraction
 
 
-def cmd_clean(args) -> int:
+def cmd_process(args) -> int:
     import tifffile
 
-    base, ext = _out_paths(args.input)
-    ir_path = args.ir or f"{base}_ir{ext or '.tif'}"
-    if not os.path.exists(ir_path):
-        print(f"Error: infrared file {ir_path} not found (scan with --infrared, or pass --ir).", file=sys.stderr)
+    if not (args.dust or args.color):
+        print("Error: nothing to do (both --no-dust and --no-color given).", file=sys.stderr)
         return 2
+    base, ext = _out_paths(args.input)
     rgb = tifffile.imread(args.input)
-    ir = tifffile.imread(ir_path)
     if rgb.ndim != 3 or rgb.shape[2] < 3:
         print(f"Error: {args.input} is not an RGB image.", file=sys.stderr)
         return 2
     rgb = rgb[..., :3]
-    if ir.ndim == 3:
-        ir = ir[..., 0]
-    if rgb.shape[:2] != ir.shape:
-        print(f"Error: image {rgb.shape[1]}x{rgb.shape[0]} and infrared {ir.shape[1]}x{ir.shape[0]} differ in size.",
+    ir_path = args.ir or f"{base}_ir{ext or '.tif'}"
+    ir = None
+    if os.path.exists(ir_path):
+        ir = tifffile.imread(ir_path)
+        if ir.ndim == 3:
+            ir = ir[..., 0]
+        if rgb.shape[:2] != ir.shape:
+            print(f"Error: image {rgb.shape[1]}x{rgb.shape[0]} and infrared {ir.shape[1]}x{ir.shape[0]} differ in size.",
+                  file=sys.stderr)
+            return 2
+    elif args.dust:
+        print(f"Error: infrared file {ir_path} not found (scan with --infrared, pass --ir, or use --no-dust).",
               file=sys.stderr)
         return 2
-    out = args.out or f"{base}_clean{ext or '.tif'}"
+    out = args.out or f"{base}_final{ext or '.tif'}"
     dpi = None
     with tifffile.TiffFile(args.input) as tf:
         page = tf.pages[0]
@@ -272,8 +303,12 @@ def cmd_clean(args) -> int:
         if xres is not None:
             num, den = xres.value
             dpi = int(round(num / den)) if den else None
-    clean_and_save(rgb, ir, out, dpi=dpi, description=desc, sensitivity=args.sensitivity,
-                   save_mask=args.save_mask, proof=args.jpeg_proof)
+    if args.color and "; negative;" in desc:
+        print("Error: colour correction for negatives isn't implemented yet (use --no-color).", file=sys.stderr)
+        return 2
+    process_and_save(rgb, ir, out, dpi=dpi, description=desc, dust=args.dust, color=args.color,
+                     sensitivity=args.sensitivity, strength=args.strength, saturation=args.saturation,
+                     save_mask=args.save_mask, proof=args.jpeg_proof)
     return 0
 
 
@@ -326,31 +361,44 @@ def make_parser() -> argparse.ArgumentParser:
     sc.add_argument("--aewb", action="store_true", help="scanner auto-exposure with white balance")
     sc.add_argument("--proof", dest="jpeg_proof", action="store_true", help="also write a gamma-corrected 8-bit PNG proof")
     sc.add_argument("--dust", action="store_true",
-                    help="infrared dust removal: also write <name>_clean.tif (implies --infrared)")
-    dust_opts(sc)
+                    help="infrared dust removal into <name>_final.tif (implies --infrared)")
+    sc.add_argument("--color", action="store_true",
+                    help="automatic colour / fade correction into <name>_final.tif (16-bit sRGB); "
+                         "also meters each channel separately")
+    sc.add_argument("--meter-balance", action=argparse.BooleanOptionalAction, default=None,
+                    help="meter each colour channel separately so all use the full range (default: on with --color)")
+    process_opts(sc)
     sc.set_defaults(func=cmd_scan)
 
-    cl = sub.add_parser("clean", help="infrared dust removal on an existing scan (uses <name>_ir.tif)")
-    cl.add_argument("input", help="RGB TIFF from 'scan --infrared'")
-    cl.add_argument("--ir", help="infrared TIFF (default: <input>_ir.tif)")
-    cl.add_argument("-o", "--out", help="output TIFF (default: <input>_clean.tif)")
-    cl.add_argument("--proof", dest="jpeg_proof", action="store_true", help="also write an 8-bit PNG proof of the result")
-    cl.add_argument("-v", "--verbose", action="store_true", help=argparse.SUPPRESS)
-    dust_opts(cl)
-    cl.set_defaults(func=cmd_clean)
+    pr = sub.add_parser("process", help="dust removal and colour correction on an existing scan")
+    pr.add_argument("input", help="linear RGB TIFF from 'scan' (infrared read from <input>_ir.tif)")
+    pr.add_argument("--ir", help="infrared TIFF (default: <input>_ir.tif)")
+    pr.add_argument("-o", "--out", help="output TIFF (default: <input>_final.tif)")
+    pr.add_argument("--dust", action=argparse.BooleanOptionalAction, default=True, help="infrared dust removal (default: on)")
+    pr.add_argument("--color", action=argparse.BooleanOptionalAction, default=True, help="colour correction (default: on)")
+    pr.add_argument("--proof", dest="jpeg_proof", action="store_true", help="also write an 8-bit PNG proof of the result")
+    pr.add_argument("-v", "--verbose", action="store_true", help=argparse.SUPPRESS)
+    process_opts(pr)
+    pr.set_defaults(func=cmd_process)
     return p
 
 
-def dust_opts(sp) -> None:
+def process_opts(sp) -> None:
     sp.add_argument("--sensitivity", type=float, default=1.0,
                     help="dust detection sensitivity: above 1 catches fainter marks, below 1 is more cautious (default 1)")
-    sp.add_argument("--save-mask", action="store_true", help="also write the dust mask as <name>_clean_mask.png")
+    sp.add_argument("--save-mask", action="store_true", help="also write the dust mask as <name>_final_mask.png")
+    sp.add_argument("--strength", type=float, default=1.0,
+                    help="colour: midtone balance strength, 0 = levels only, 1 = full (default 1)")
+    sp.add_argument("--saturation", type=float, default=1.0, help="colour: saturation, 1 = unchanged (default 1)")
 
 
 def main(argv=None) -> int:
     args = make_parser().parse_args(argv)
     if getattr(args, "dust", False):
         args.infrared = True
+    if getattr(args, "color", False) and getattr(args, "negative", False) and args.command == "scan":
+        print("Error: colour correction for negatives isn't implemented yet (drop --color).", file=sys.stderr)
+        return 2
     setup_logging(args)
     try:
         return args.func(args)

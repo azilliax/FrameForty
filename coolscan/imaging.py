@@ -73,11 +73,14 @@ def gamma_8bit(rgb: np.ndarray, full_scale: int, gamma: float = 2.2) -> np.ndarr
     return (v * 255.0 + 0.5).astype(np.uint8)
 
 
-def write_tiff(path: str, img: np.ndarray, dpi: int | None = None, description: str = "") -> None:
+def write_tiff(path: str, img: np.ndarray, dpi: int | None = None, description: str = "",
+               icc: bytes | None = None) -> None:
     import tifffile
 
     photometric = "rgb" if img.ndim == 3 and img.shape[2] == 3 else "minisblack"
     kwargs = {}
+    if icc:
+        kwargs["iccprofile"] = icc
     if dpi:
         kwargs["resolution"] = (dpi, dpi)
         kwargs["resolutionunit"] = "INCH"

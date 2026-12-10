@@ -3,7 +3,12 @@
 The CCD response is linear in exposure time, so one quick low-resolution
 scan at reduced exposure tells us how far the brightest part of the frame is
 from clipping, and the exposure can be scaled to put it just below full scale.
-The R:G:B exposure ratios are kept, so the lamp balance does not change.
+By default the R:G:B exposure ratios are kept, so the lamp balance does not
+change. With balance=True each channel is metered on its own, so every
+channel's highlights land at the target. That is a hardware white balance on
+the highlights: the weakest channel (often blue, or whichever dye layer is
+densest on a faded slide) gets a longer exposure and so more real signal and
+bit depth than any later digital correction could give it.
 """
 
 from __future__ import annotations
@@ -41,8 +46,12 @@ def _quick_scan(cs: Coolscan, base: ScanSettings, rgb: tuple[float, float, float
 
 
 def meter_exposure(cs: Coolscan, base: ScanSettings, *, target: float = 0.90, percentile: float = 99.9,
-                   start_factor: float = 0.35, max_factor: float = 4.0, tries: int = 4) -> tuple[float, float, float]:
+                   start_factor: float = 0.35, max_factor: float = 4.0, tries: int = 4,
+                   balance: bool = False) -> tuple[float, float, float]:
     """Return per-channel exposure values that put the frame's highlights at `target` of full scale.
+
+    balance=False scales all channels by one factor (the brightest channel sets it);
+    balance=True gives each channel its own factor.
 
     For negatives the measurement is made on the un-inverted film, so the clear
     film base (the brightest part) is what gets kept below clipping.
@@ -56,11 +65,25 @@ def meter_exposure(cs: Coolscan, base: ScanSettings, *, target: float = 0.90, pe
         if frame.sum() < 100:
             log.warning("metering: frame looks empty/black; keeping exposure factor %.2f", factor)
             return rgb
-        p = max(np.percentile(img[..., c][frame], percentile) for c in range(3))
-        log.info("metering pass %d: exposure x%.3f -> highlights at %.0f/255", attempt + 1, factor, p)
+        pc = [float(np.percentile(img[..., c][frame], percentile)) for c in range(3)]
+        p = max(pc)
+        log.info("metering pass %d: exposure x%.3f -> highlights at %.0f/255 (R %.0f, G %.0f, B %.0f)",
+                 attempt + 1, factor, p, *pc)
         if p >= 250:  # still clipped: can't measure, back off and retry
             factor *= 0.35
             continue
+        if balance:
+            facs = []
+            for c in range(3):
+                f = factor * (target * 255.0) / max(pc[c], 1.0)
+                if f > max_factor:
+                    log.warning("metering: %s channel very dense, capping at x%.1f of default", "RGB"[c], max_factor)
+                    f = max_factor
+                facs.append(f)
+            out = tuple(e * f for e, f in zip(ref, facs))
+            log.info("metered exposure (balanced): x%.3f, x%.3f, x%.3f of default (R,G,B = %.0f, %.0f, %.0f)",
+                     *facs, *out)
+            return out
         new = factor * (target * 255.0) / max(p, 1.0)
         if new > max_factor:
             log.warning("metering: dense frame, capping exposure at x%.1f of default", max_factor)
