@@ -31,14 +31,18 @@ class SimulatedLS40(Transport):
     RES_MIN = 290 // 2  # gives a resolution list down to 145 dpi
     BOUNDARY_X = 2900   # ~25.4 mm across the film
     BOUNDARY_Y = 4250   # ~37 mm along the film
+    FRAME_OFFSET = int(RES_MAX * 1.5 + 1)  # matches protocol.full_inquiry
     MAXBITS = 12
 
     DEFAULT_EXPOSURE = {1: 120000, 2: 120000, 3: 100000}
 
     def __init__(self, film: bool = True, n_frames: int = 1, busy_polls: int = 2, brightness: float = 1.0,
-                 channel_gain: tuple[float, float, float] = (1.0, 1.0, 1.0)):
+                 channel_gain: tuple[float, float, float] = (1.0, 1.0, 1.0), film_frames: int | None = None):
         self.brightness = brightness  # >1 makes the default exposure clip, like a real bright slide
         self.channel_gain = channel_gain  # per-channel transmission, e.g. a faded slide with a weak blue
+        self.film_frames = film_frames    # strip adapter: frames that have film (None = all)
+        self._tur_queue: list[tuple[int, int, int, int]] = []
+        self._scan_failed = False
         self.film = film
         self.n_frames = n_frames
         self.busy_polls = busy_polls
@@ -71,6 +75,8 @@ class SimulatedLS40(Transport):
             op = self.cdb[0]
             if op in DATA_OUT:
                 self.phase = 2
+            elif op == 0x28 and self._scan_failed:
+                self.phase = 1  # real LS-40: no data phase, straight to the error status
             elif op in DATA_IN:
                 self.phase = 3
             else:
@@ -141,7 +147,9 @@ class SimulatedLS40(Transport):
         op = cdb[0]
         self._ok()
         if op == 0x00:  # TEST UNIT READY
-            if self._busy > 0:
+            if self._tur_queue:
+                self.sense = self._tur_queue.pop(0)
+            elif self._busy > 0:
                 self._busy -= 1
                 self.sense = (2, 0x04, 0x01, 0)
             elif not self.film:
@@ -236,6 +244,15 @@ class SimulatedLS40(Transport):
             if w["kind"] in (0x20, 0x40):  # auto-exposure pass
                 self.exposure.update({1: 98000, 2: 105000, 3: 131000})
                 return b""
+            frame = w["y"] // self.FRAME_OFFSET + 1
+            if self.film_frames is not None and frame > self.film_frames:
+                # Real LS-40 + SA-21 past the end of the strip (2026-12-09 trace):
+                # 02-04-01, 06-3F-03, 02-3A-00-04 once, then ready; READ fails 05-2C-00.
+                self._tur_queue = [(2, 0x04, 0x01, 0), (6, 0x3F, 0x03, 0), (2, 0x3A, 0x00, 0x04)]
+                self._scan_failed = True
+                self.scan = None
+                return b""
+            self._scan_failed = False
             pitch = self.RES_MAX // w["resx"]
             self.scan = {
                 "colors": colors,
@@ -248,6 +265,9 @@ class SimulatedLS40(Transport):
             }
             return b""
         if op == 0x28:
+            if self._scan_failed:
+                self.sense = (5, 0x2C, 0x00, 0)
+                return b""
             if self.scan is None:
                 raise SimulatorError("READ without an active scan")
             return self._make_line(self._len24(cdb))

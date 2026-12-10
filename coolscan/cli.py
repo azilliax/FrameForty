@@ -118,6 +118,7 @@ def build_settings(args, preview: bool) -> ScanSettings:
         infrared=getattr(args, "infrared", False),
         samples_per_scan=getattr(args, "samples", 1),
         frame=args.frame,
+        subframe_mm=args.frame_shift,
         autofocus=bool(args.autofocus),
         focus=args.focus,
         ae=getattr(args, "ae", False),
@@ -336,6 +337,8 @@ def make_parser() -> argparse.ArgumentParser:
         sp.add_argument("-o", "--out", required=True, help="output file")
         sp.add_argument("--dpi", type=int, default=default_dpi, help="resolution (rounded to an integer fraction of the maximum)")
         sp.add_argument("--frame", type=int, default=1, help="frame number on a strip adapter (default 1)")
+        sp.add_argument("--frame-shift", type=float, default=0.0, metavar="MM",
+                        help="move the frame window along the strip by MM millimetres (positive = later on the strip)")
         sp.add_argument("--negative", action="store_true", help="colour negative film")
         sp.add_argument("--autofocus", action=argparse.BooleanOptionalAction, default=af_default,
                         help=f"autofocus on the frame centre first (default: {'on' if af_default else 'off'}; "

@@ -286,8 +286,14 @@ class Coolscan:
             raise CoolscanError(f"command 0x{op:02x} failed", self.sense)
         return data_in
 
-    def scanner_ready(self, flags: Status = Status.READY) -> None:
-        """TEST UNIT READY until every status bit not in `flags` is clear."""
+    def scanner_ready(self, flags: Status = Status.READY) -> Status:
+        """TEST UNIT READY until every status bit not in `flags` is clear.
+
+        Returns every status seen while waiting (OR-ed together), so callers can
+        notice a transient report such as "no film" that the scanner gives once
+        and then clears.
+        """
+        seen = Status.READY
         retry = 3
         start = time.monotonic()
         first = True
@@ -301,8 +307,9 @@ class Coolscan:
                 retry -= 1
                 if retry < 0:
                     raise
+            seen |= self.status
             if not (self.status & ~flags):
-                return
+                return seen
             if time.monotonic() - start > self.ready_timeout_s:
                 raise CoolscanError("timed out waiting for scanner to become ready", self.sense)
 
@@ -588,7 +595,13 @@ class Coolscan:
     def read_line(self, g: Geometry, s: ScanSettings) -> bytes:
         """Read one scan line; return raw bytes as delivered (planar per colour)."""
         n = g.line_bytes_in * s.samples_per_scan
-        self.scanner_ready(Status.READY)
+        seen = self.scanner_ready(Status.READY)
+        if self._lines_read == 0 and seen & Status.NO_DOCS:
+            # Seen on the LS-40 with the SA-21 when the frame is past the end of the
+            # strip: after SCAN it reports 02-04-01, 06-3F-03, then 02-3A-00-04 once,
+            # then "ready", and the first READ fails with 05-2C-00 (sequence error).
+            self._scanning = False
+            raise NoFilmError(f"no film at frame {s.frame} (past the end of the strip?)", self.sense)
         r = self.issue(b("28 00 00 00 00 00") + be24(n) + b"\x00", n_in=n)
         self._lines_read += 1
         return r

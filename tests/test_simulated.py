@@ -158,3 +158,31 @@ def test_metering_removes_clipping():
     assert img2.max() > 0.8 * 65535  # but still uses most of the range
     r, gr, b = s2.exposure_rgb
     assert abs(r / b - 1.2) < 1e-6  # lamp balance kept
+
+
+def test_frame_past_end_of_strip_raises_no_film():
+    # Real LS-40 + SA-21 (2026-12-09): frame 6 of a 5-frame strip reports
+    # 02-3A-00-04 once after SCAN, then "ready"; READ then fails with 05-2C-00.
+    sim, cs = make(n_frames=6, film_frames=5)
+    s = ScanSettings(preview=True, preview_resolution=290, frame=6)
+    g = cs.start(s)
+    with pytest.raises(NoFilmError, match="frame 6"):
+        cs.read_line(g, s)
+    cs.close()
+
+
+def test_frame_within_strip_scans_normally():
+    sim, cs = make(n_frames=6, film_frames=5)
+    s = ScanSettings(preview=True, preview_resolution=290, frame=5)
+    img, g = scan_all(cs, s)
+    assert img.shape[0] == g.height
+    cs.close()
+
+
+def test_frame_shift_moves_window_along_strip():
+    sim, cs = make(n_frames=6)
+    base = cs.geometry(ScanSettings(frame=2))
+    shifted = cs.geometry(ScanSettings(frame=2, subframe_mm=5.0))
+    assert shifted.yoffset - base.yoffset == int(5.0 / cs.info.unit_mm)
+    assert sim.windows == {}  # geometry() alone sends nothing
+    cs.close()
