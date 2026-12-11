@@ -104,8 +104,7 @@ def cmd_probe(args) -> int:
 def cmd_simple(action):
     def run(args) -> int:
         with open_scanner(args) as cs:
-            getattr(cs, action)()
-            cs.scanner_ready()
+            getattr(cs, action)()  # waits for the mechanics itself
             print(f"{action}: done")
         return 0
     return run

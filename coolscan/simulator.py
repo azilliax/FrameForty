@@ -51,6 +51,7 @@ class SimulatedLS40(Transport):
         self._tur_queue: list[tuple[int, int, int, int]] = []
         self._scan_failed = False
         self.film = film
+        self._nofilm_info = 0  # info byte of 02-3A-00: 1 after an eject (real SA-21, 2026-12-09)
         self.n_frames = n_frames
         self.busy_polls = busy_polls
         self._busy = 0
@@ -160,7 +161,7 @@ class SimulatedLS40(Transport):
                 self._busy -= 1
                 self.sense = (2, 0x04, 0x01, 0)
             elif not self.film:
-                self.sense = (2, 0x3A, 0, 0)
+                self.sense = (2, 0x3A, 0, self._nofilm_info)
             return b""
         if op == 0x12:
             if cdb[1] & 1:
@@ -191,6 +192,7 @@ class SimulatedLS40(Transport):
                 self._busy = self.busy_polls
                 if sub == 0xD0:
                     self.film = False
+                    self._nofilm_info = 1
             return b""
         if op == 0xC1:
             return b""

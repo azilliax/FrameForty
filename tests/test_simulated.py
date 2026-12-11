@@ -213,3 +213,28 @@ def test_frame_shift_moves_window_along_strip():
     assert shifted.yoffset - base.yoffset == int(5.0 / cs.info.unit_mm)
     assert sim.windows == {}  # geometry() alone sends nothing
     cs.close()
+
+
+def test_eject_accepts_no_film_afterwards():
+    """Regression: after eject the SA-21 reports 02-3A-00-01 ("no film"); eject
+    used to wait for READY and time out (real LS-40, 2026-12-09)."""
+    sim, cs = make(n_frames=6)
+    cs.ready_timeout_s = 2
+    cs.eject()
+    assert sim.film is False
+    assert cs.sense == (2, 0x3A, 0, 1)
+    assert not cs.film_present()
+    cs.close()
+
+
+def test_reset_without_film_does_not_time_out():
+    sim, cs = make(film=False)
+    cs.ready_timeout_s = 2
+    cs.reset()
+    cs.close()
+
+
+def test_cli_eject(capsys):
+    from coolscan.cli import main
+    assert main(["eject", "--simulate"]) == 0
+    assert "eject: done" in capsys.readouterr().out

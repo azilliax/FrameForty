@@ -397,13 +397,23 @@ class Coolscan:
         self.execute()
 
     def load(self) -> None:
+        """Load film (strip adapter / feeder) and wait until it is ready to scan."""
         self._vendor_e0(0xD1)
+        self.scanner_ready()
 
     def eject(self) -> None:
+        """Eject the film and wait for the mechanics to finish.
+
+        Once the film is out the scanner reports "no film" (02-3A-00-01 on a real
+        LS-40 + SA-21, 2026-12-09), so that counts as done, not as an error.
+        """
         self._vendor_e0(0xD0)
+        self.scanner_ready(Status.NO_DOCS)
 
     def reset(self) -> None:
+        """Reset the mechanics and wait; "no film" is fine (nothing loaded)."""
         self._vendor_e0(0x80)
+        self.scanner_ready(Status.NO_DOCS)
 
     def set_focus(self, focus: int) -> None:
         self.scanner_ready(Status.READY)
