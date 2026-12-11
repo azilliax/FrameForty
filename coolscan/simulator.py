@@ -37,10 +37,17 @@ class SimulatedLS40(Transport):
     DEFAULT_EXPOSURE = {1: 120000, 2: 120000, 3: 100000}
 
     def __init__(self, film: bool = True, n_frames: int = 1, busy_polls: int = 2, brightness: float = 1.0,
-                 channel_gain: tuple[float, float, float] = (1.0, 1.0, 1.0), film_frames: int | None = None):
+                 channel_gain: tuple[float, float, float] = (1.0, 1.0, 1.0), film_frames: int | None = None,
+                 past_end: str = "nofilm"):
         self.brightness = brightness  # >1 makes the default exposure clip, like a real bright slide
         self.channel_gain = channel_gain  # per-channel transmission, e.g. a faded slide with a weak blue
         self.film_frames = film_frames    # strip adapter: frames that have film (None = all)
+        # What a real LS-40 + SA-21 did for a frame past the end of a 4-frame strip
+        # (2026-12-09): "nofilm" = NO_DOCS after SCAN, then READ fails 05-2C-00;
+        # "black" = a normal scan of an all-black image. Both happened.
+        if past_end not in ("nofilm", "black"):
+            raise ValueError("past_end must be 'nofilm' or 'black'")
+        self.past_end = past_end
         self._tur_queue: list[tuple[int, int, int, int]] = []
         self._scan_failed = False
         self.film = film
@@ -245,7 +252,8 @@ class SimulatedLS40(Transport):
                 self.exposure.update({1: 98000, 2: 105000, 3: 131000})
                 return b""
             frame = w["y"] // self.FRAME_OFFSET + 1
-            if self.film_frames is not None and frame > self.film_frames:
+            empty = self.film_frames is not None and frame > self.film_frames
+            if empty and self.past_end == "nofilm":
                 # Real LS-40 + SA-21 past the end of the strip (2026-12-09 trace):
                 # 02-04-01, 06-3F-03, 02-3A-00-04 once, then ready; READ fails 05-2C-00.
                 self._tur_queue = [(2, 0x04, 0x01, 0), (6, 0x3F, 0x03, 0), (2, 0x3A, 0x00, 0x04)]
@@ -262,6 +270,7 @@ class SimulatedLS40(Transport):
                 "samples": w["samples"],
                 "line": 0,
                 "y0": w["y"],
+                "empty": empty,
             }
             return b""
         if op == 0x28:
@@ -302,7 +311,9 @@ class SimulatedLS40(Transport):
         fy = y / max(1, s["height"] - 1)
         planes = []
         for c in s["colors"]:
-            if c == 9:  # infrared: bright with a few dark "dust" spots
+            if s.get("empty"):  # past the end of the strip, "black" variant
+                v = np.zeros(W)
+            elif c == 9:  # infrared: bright with a few dark "dust" spots
                 v = np.full(W, 0.9)
                 for cx, cy, rad in ((0.3, 0.3, 0.01), (0.7, 0.6, 0.02)):
                     d = np.hypot(x / W - cx, fy - cy)

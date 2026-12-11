@@ -26,6 +26,16 @@ log = logging.getLogger("coolscan.meter")
 DEFAULT_RGB = (1200.0, 1200.0, 1000.0)
 
 
+def looks_empty(img: np.ndarray, full_scale: int) -> bool:
+    """True if the scan is essentially all black (no picture, no film base).
+
+    A real LS-40 + SA-21 sometimes scans a slot past the end of the strip without
+    reporting "no film" and returns an all-black image (2026-12-09).
+    """
+    rgb = img[..., :3]
+    return float(np.percentile(rgb.max(axis=2), 99.9)) < full_scale * 0.02
+
+
 def clipped_fraction(img: np.ndarray, full_scale: int) -> list[float]:
     """Fraction of image pixels (mount excluded) at full scale, per channel."""
     rgb = img[..., :3]

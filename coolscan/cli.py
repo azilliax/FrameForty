@@ -14,7 +14,7 @@ import numpy as np
 
 from . import __version__
 from .imaging import auto_levels_8bit, decode_line, gamma_8bit, split_rgb_ir, write_png, write_tiff
-from .metering import clipped_fraction, meter_exposure
+from .metering import clipped_fraction, looks_empty, meter_exposure
 from .protocol import Coolscan, CoolscanError, NoFilmError, ScanSettings
 from .transport import TransportError
 
@@ -170,6 +170,9 @@ def run_scan(cs: Coolscan, s: ScanSettings, args):
     cs.finish()
     log.info("Scan finished in %.1f s", time.monotonic() - t0)
     full = 65535 if g.bytes_per_pixel == 2 else 255
+    if i.n_frames > 1 and looks_empty(img, full):
+        log.warning("Frame %d is all black: probably no film there (past the end of the strip?). "
+                    "The scanner reported %d frame(s).", s.frame, i.n_frames)
     clip = clipped_fraction(img, full)
     msg = "Clipped highlights: R %.2f%%, G %.2f%%, B %.2f%%" % tuple(100 * c for c in clip)
     (log.warning if max(clip) > 0.005 else log.info)(msg + (" - consider a lower --exposure" if max(clip) > 0.005 else ""))

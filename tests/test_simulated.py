@@ -4,6 +4,7 @@ import numpy as np
 import pytest
 
 from coolscan.imaging import decode_line
+from coolscan.metering import looks_empty
 from coolscan.protocol import Coolscan, NoFilmError, ScanSettings
 from coolscan.simulator import SimulatedLS40, SimulatorError
 
@@ -160,22 +161,48 @@ def test_metering_removes_clipping():
     assert abs(r / b - 1.2) < 1e-6  # lamp balance kept
 
 
+# Real LS-40 + SA-21 (2026-12-09) with a 4-frame strip: the probe reported 6 frames
+# right after loading and 4 after scanning along the strip. A slot past the end
+# either reported 02-3A-00-04 once after SCAN, then "ready", with READ failing
+# 05-2C-00, or scanned normally and returned an all-black image.
+
 def test_frame_past_end_of_strip_raises_no_film():
-    # Real LS-40 + SA-21 (2026-12-09): frame 6 of a 5-frame strip reports
-    # 02-3A-00-04 once after SCAN, then "ready"; READ then fails with 05-2C-00.
-    sim, cs = make(n_frames=6, film_frames=5)
-    s = ScanSettings(preview=True, preview_resolution=290, frame=6)
+    sim, cs = make(n_frames=6, film_frames=4)
+    s = ScanSettings(preview=True, preview_resolution=290, frame=5)
     g = cs.start(s)
-    with pytest.raises(NoFilmError, match="frame 6"):
+    with pytest.raises(NoFilmError, match="frame 5"):
         cs.read_line(g, s)
     cs.close()
 
 
-def test_frame_within_strip_scans_normally():
-    sim, cs = make(n_frames=6, film_frames=5)
+def test_frame_past_end_of_strip_can_scan_black():
+    sim, cs = make(n_frames=6, film_frames=4, past_end="black")
     s = ScanSettings(preview=True, preview_resolution=290, frame=5)
     img, g = scan_all(cs, s)
     assert img.shape[0] == g.height
+    assert img.max() == 0
+    assert looks_empty(img, 65535 if img.dtype == np.uint16 else 255)
+    cs.close()
+
+
+def test_last_frame_of_strip_scans_normally():
+    sim, cs = make(n_frames=6, film_frames=4)
+    s = ScanSettings(preview=True, preview_resolution=290, frame=4)
+    img, g = scan_all(cs, s)
+    assert img.shape[0] == g.height
+    assert not looks_empty(img, 65535 if img.dtype == np.uint16 else 255)
+    cs.close()
+
+
+def test_cli_warns_on_black_frame(caplog):
+    import argparse
+    from coolscan.cli import run_scan
+    sim, cs = make(n_frames=6, film_frames=4, past_end="black")
+    s = ScanSettings(preview=True, preview_resolution=290, frame=6)
+    args = argparse.Namespace(depth="16", meter=False, exposure=None)
+    with caplog.at_level("WARNING"):
+        run_scan(cs, s, args)
+    assert "Frame 6 is all black" in caplog.text
     cs.close()
 
 
