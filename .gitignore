@@ -8,3 +8,4 @@ build/
 *.tiff
 *.png
 *.log
+.DS_Store
