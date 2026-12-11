@@ -3,17 +3,23 @@
 The LS-40 + SA-21 scans a strip in fixed windows ("frames") that don't line up
 with the pictures (real hardware, 2026-12-09/10, 4-frame negative strip):
 
-* windows 2, 3, ... follow each other with no overlap and at most ~0.2 mm
-  missing, but every picture starts ~6.5 mm into its window, so ~5 mm of it
-  lands at the top of the next window;
+* windows 2, 3, ... follow each other with ~4 units (0.035 mm) of film
+  skipped between them, and every picture starts ~6.5 mm into its window, so
+  ~5 mm of it lands at the top of the next window;
 * window 1 is placed from the strip's leading edge and overlaps window 2 by
   ~4.4 mm (50 rows at 290 dpi);
 * the scanner only captures inside a window's own slot (past its end it repeats
-  the last line), so a shifted window can't reach the rest of the picture.
+  the last line), so a shifted window can't reach the rest of the picture;
+* the scanner's own negative mode is not consistent between windows: with
+  identical SET WINDOW data (negative bit set) it inverted window 1 but not
+  windows 2-5 (2026-12-10). So strip scans are always uninverted (raw film).
+
+* but a window does capture ~55-68 units past its nominal end before smearing.
 
 So a picture is scanned as one part per window it touches, all with the same
-exposure and focus, and the parts are joined: end to end where windows meet,
-and registered by correlation where they overlap (window 1 / window 2).
+exposure and focus. A part that runs to its window's end is extended by
+END_EXTENSION units, so every pair of parts overlaps a little, and the parts
+are joined by correlation on that overlap.
 
 Positions are in scanner units (1/2900 inch on the LS-40) along the strip, with
 0 at the start of window 1.
@@ -32,12 +38,22 @@ from .protocol import Coolscan, NoFilmError, ScanSettings
 log = logging.getLogger("coolscan.strip")
 
 # Detection parameters (8-bit gamma-encoded survey rows, like a preview PNG).
-UNIFORM_STD = 6.0        # a row is "uniform" (gap, clear base, empty gate) below this std
+# A row is "uniform" (gap, clear base, empty gate) below this std. Real LS-40 survey
+# (2026-12-10): clear base / gaps 0.9-2.1, empty gate 0.2, the flattest picture rows
+# 5.5 (clear base has no grain or dye; any exposed picture area has). 6 was too high:
+# a flat beach picture at the survey's low exposure was taken for a gap.
+UNIFORM_STD = 3.0
 MIN_GAP_MM = 0.5         # shorter uniform runs inside a picture are ignored
 MIN_PICTURE_MM = 20.0    # shorter non-uniform runs are edges/noise, not pictures
 LONG_PICTURE_MM = 45.0   # longer than this: probably two pictures with no visible gap
 MIN_OVERLAP_MM = 1.0     # window 1 / window 2 overlap search range
 OVERLAP_MIN_SCORE = 0.95
+# A window keeps capturing real film ~55-68 units past its nominal end before it
+# smears (real LS-40, 2026-12-09/10), and ~4 units are skipped between windows
+# 2, 3, ... So a part that runs to its window's end is extended by this much, and
+# the join with the next window is registered on the overlap instead of guessed.
+END_EXTENSION = 32
+EXTENSION_TOLERANCE = 10  # units: uncertainty of the join after an extended part
 
 
 @dataclass
@@ -69,6 +85,7 @@ class Part:
     ymax: int        # inclusive
     start: int       # units along the strip (= window start + ymin)
     register: bool   # overlaps the previous part physically: join by correlation
+    tolerance: int = 0  # units: how far off the predicted overlap may be
 
 
 @dataclass
@@ -204,41 +221,68 @@ def plan(lay: Layout, pic: Picture, margin: int, register_rows: int, pitch: int 
             register = bool(parts) and ws < covered
             if register:
                 lo = max(ws, covered - register_rows)
+                tol = 2 * lay.windows[0].pitch if lay.windows else 20  # survey accuracy
+            else:
+                tol = 0
             if hi == we and pitch > 1:
                 lo = max(ws, hi - -(-(hi - lo) // pitch) * pitch)
-            parts.append(Part(window=k, ymin=lo - ws, ymax=hi - ws - 1, start=lo, register=register))
+            parts.append(Part(window=k, ymin=lo - ws, ymax=hi - ws - 1, start=lo, register=register, tolerance=tol))
             covered = hi
         k += 1
     if not parts:
         raise ValueError(f"picture {pic.number} is outside the scanned windows")
+    for p, nxt in zip(parts, parts[1:]):
+        if not nxt.register and p.ymax == lay.window_height - 1:
+            p.ymax += END_EXTENSION
+            nxt.register = True
+            nxt.tolerance = EXTENSION_TOLERANCE
     return parts
 
 
-def join(pieces: list[tuple[Part, np.ndarray]], pitch: int, search_rows: int) -> np.ndarray:
-    """Join scanned parts (rows at `pitch` units) into one picture."""
+def join(pieces: list[tuple[Part, np.ndarray]], pitch: int, kept: list[int] | None = None) -> np.ndarray:
+    """Join scanned parts (rows at `pitch` units) into one picture.
+
+    Where a part overlaps the previous one, a fixed-size block from the start of
+    the new part is slid along the end of the picture so far (within the part's
+    tolerance) and the best normalised correlation sets the overlap; the
+    overlapping rows of the new part are dropped. A fixed block keeps the scores
+    comparable (correlating overlaps of different lengths favours short ones).
+    `kept`, if given, gets the index of the first row used from each part.
+    """
     out = pieces[0][1]
+    if kept is not None:
+        kept.append(0)
     end = pieces[0][0].start + out.shape[0] * pitch  # strip position after the last joined row
     for part, img in pieces[1:]:
-        if not part.register:
-            out = np.concatenate([out, img], axis=0)
-        else:
+        o = 0
+        if part.register:
             pred = int(round((end - part.start) / pitch))  # predicted overlap in rows
-            best = (pred, -1.0)
-            ref = gamma_8bit(out[..., :3], _full(out))
-            new = gamma_8bit(img[..., :3], _full(img))
-            for o in range(max(1, pred - search_rows), min(pred + search_rows, img.shape[0] - 1, out.shape[0]) + 1):
-                s = _ncc(_gray(ref[-o:]), _gray(new[:o]))
-                if s > best[1]:
-                    best = (o, s)
-            o, score = best
-            if score < 0.8:
-                log.warning("join at window %d: weak match (correlation %.3f); using the predicted overlap",
-                            part.window, score)
-                o = pred
+            search = -(-part.tolerance // pitch) + 1
+            block = min(pred - search, img.shape[0])
+            o = pred
+            if block >= 3:
+                ref = _gray(gamma_8bit(out[..., :3], _full(out)))
+                new = _gray(gamma_8bit(img[:block, :, :3], _full(img)))
+                best = (pred, -1.0)
+                for cand in range(pred - search, min(pred + search, out.shape[0]) + 1):
+                    t = out.shape[0] - cand
+                    s = _ncc(ref[t:t + block], new)
+                    if s > best[1]:
+                        best = (cand, s)
+                if best[1] < 0.8:
+                    log.warning("join at window %d: weak match (correlation %.3f); using the predicted overlap",
+                                part.window, best[1])
+                else:
+                    o = best[0]
+                    log.info("join at window %d: overlap %d rows (predicted %d, correlation %.3f)",
+                             part.window, o, pred, best[1])
             else:
-                log.info("join at window %d: overlap %d rows (predicted %d, correlation %.3f)",
-                         part.window, o, pred, score)
-            out = np.concatenate([out, img[o:]], axis=0)
+                log.info("join at window %d: overlap too small to register at this resolution; "
+                         "using the predicted %d rows", part.window, pred)
+            o = max(0, min(o, img.shape[0]))
+        out = np.concatenate([out, img[o:]], axis=0)
+        if kept is not None:
+            kept.append(o)
         end = part.start + img.shape[0] * pitch
     return out
 
@@ -257,7 +301,7 @@ def survey(cs: Coolscan, base: ScanSettings, read_scan, dpi: int | None = None) 
     from .metering import looks_empty, meter_exposure
 
     i = cs.info
-    s0 = replace(base, preview=True, infrared=False, samples_per_scan=1, frame=1, subframe_mm=0.0,
+    s0 = replace(base, preview=True, negative=False, infrared=False, samples_per_scan=1, frame=1, subframe_mm=0.0,
                  ymin=None, ymax=None, autofocus=False, preview_resolution=dpi or max(i.resx_max // 10, i.resx_min))
     # Meter on window 1: it includes the empty gate before the strip, the brightest
     # thing there is, so nothing clips in any window.

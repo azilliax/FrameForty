@@ -260,6 +260,12 @@ def cmd_strip(args) -> int:
         i = cs.info
         s = build_settings(args, preview=False)
         s.depth = 8 if args.depth == "8" else i.maxbits
+        if s.negative:
+            # Real LS-40 + SA-21 (2026-12-10): with identical window settings the
+            # scanner inverted window 1 but not windows 2-5, so parts couldn't be joined.
+            log.warning("strip: saving the uninverted film. The scanner's own negative inversion "
+                        "isn't consistent between strip windows; inverting is left to later processing.")
+            s.negative = False
         t0 = time.monotonic()
         lay = survey(cs, s, read_scan, dpi=args.survey_dpi)
         u = i.unit_mm
@@ -303,8 +309,7 @@ def cmd_strip(args) -> int:
                             focus=focus, ae=False, aewb=False, exposure=1.0, exposure_rgb=exp)
                 img, g = read_scan(cs, q)
                 pieces.append((part, img))
-            search = 2 * max(w.pitch for w in lay.windows) // g.pitchy + 3
-            img = join(pieces, g.pitchy, search)
+            img = join(pieces, g.pitchy)
             log_clipping(img, 65535 if g.bytes_per_pixel == 2 else 255)
             save_scan(img, g, i, s, args, f"{base}_{pic.number}{ext}")
     return 0

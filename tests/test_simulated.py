@@ -238,3 +238,13 @@ def test_cli_eject(capsys):
     from coolscan.cli import main
     assert main(["eject", "--simulate"]) == 0
     assert "eject: done" in capsys.readouterr().out
+
+
+def test_negative_frame_shift_keeps_set_boundary_valid():
+    """Regression: --frame 3 --frame-shift -1 made frame 1's SET BOUNDARY start
+    negative, which the real LS-40 rejects (05-26-00, 2026-12-10)."""
+    sim, cs = make(n_frames=6)
+    s = ScanSettings(preview=True, preview_resolution=290, frame=3, subframe_mm=-1.0)
+    img, g = scan_all(cs, s)
+    assert g.yoffset == 2 * cs.info.frame_offset - int(1.0 / cs.info.unit_mm)
+    cs.close()

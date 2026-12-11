@@ -493,7 +493,9 @@ class Coolscan:
         sub = int(s.subframe_mm / i.unit_mm) if s.subframe_mm else 0
         data = be16(n) + bytes([i.n_frames, i.n_frames])
         for k in range(i.n_frames):
-            start = i.frame_offset * k + sub
+            # A negative start (frame 1 with a negative --frame-shift) is rejected by
+            # the real LS-40 with 05-26-00 (2026-12-10), so clamp it at the strip start.
+            start = max(0, i.frame_offset * k + sub)
             data += be32(start) + be32(0) + be32(start + i.frame_offset - 1) + be32(i.boundaryx - 1)
         self.issue(cdb, data)
 

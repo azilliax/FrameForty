@@ -35,7 +35,8 @@ class StripModel:
     Measured on a real LS-40 + SA-21 (2026-12-10): window 1 starts at the strip's
     leading edge (a little empty gate first) and overlaps window 2 by ~50 rows at
     290 dpi; windows 2, 3, ... follow each other with no overlap; each window only
-    captures inside its own slot and repeats its last line past the end.
+    captures inside its own slot (up to ~55 units past its nominal end) and
+    repeats its last line after that; ~4 units of film are skipped between windows.
     """
     lead_gate: int = 150      # empty gate before the strip's leading edge
     lead_clear: int = 80      # clear film before picture 1
@@ -44,6 +45,9 @@ class StripModel:
     n_pictures: int = 4
     trail_clear: int = 100    # clear film after the last picture
     overlap12: int = 500      # window 1 overlaps window 2 by this much
+    window_gap: int = 4       # film skipped between windows 2, 3, ... (real: ~4 units, 2026-12-10)
+    slot_extra: int = 55      # a window captures this far past its nominal end before smearing
+                              # (real: ~55-68 units, 2026-12-09 and 2026-12-10)
 
     @property
     def film_end(self) -> int:
@@ -56,7 +60,7 @@ class StripModel:
                 for k in range(self.n_pictures)]
 
     def window_start(self, k: int, height: int) -> int:
-        return 0 if k == 1 else height - self.overlap12 + (k - 2) * height
+        return 0 if k == 1 else height - self.overlap12 + (k - 2) * (height + self.window_gap)
 
     def values(self, p: float, x: np.ndarray, color: int) -> np.ndarray:
         """Linear transmission at strip position p, for film column fractions x (0..1)."""
@@ -260,6 +264,9 @@ class SimulatedLS40(Transport):
                 n = int.from_bytes(data[0:2], "big")
                 if n != len(data) or data[2] != self.n_frames:
                     raise SimulatorError("set boundary: bad length/frames")
+                for k in range(self.n_frames):
+                    if data[4 + 16 * k] & 0x80:  # negative start: real LS-40 says 05-26-00
+                        self.sense = (5, 0x26, 0x00, 0)
             elif dtc == 0x03:
                 if len(data) != 2 * (1 << self.MAXBITS):
                     raise SimulatorError("LUT size mismatch")
@@ -374,7 +381,7 @@ class SimulatedLS40(Transport):
             # Position inside this window's slot; past the slot end the real scanner
             # repeats the last line.
             local = s["y0"] - (s["frame"] - 1) * self.FRAME_OFFSET + y * s["pitch_y"]
-            local = min(local, self.BOUNDARY_Y - 1)
+            local = min(local, self.BOUNDARY_Y + self.strip.slot_extra - 1)
             p = self.strip.window_start(s["frame"], self.BOUNDARY_Y) + local
         for c in s["colors"]:
             if s.get("empty"):  # past the end of the strip, "black" variant
