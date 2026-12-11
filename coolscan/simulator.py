@@ -193,6 +193,10 @@ class SimulatedLS40(Transport):
                 if sub == 0xD0:
                     self.film = False
                     self._nofilm_info = 1
+                    # Real LS-40 + SA-21 eject (2026-12-10 trace): 02-04-01 while
+                    # moving, 06-28-00 (medium may have changed) once, then 02-3A-00-01.
+                    self._tur_queue = [(2, 0x04, 0x01, 0)] * self.busy_polls + [(6, 0x28, 0x00, 0)]
+                    self._busy = 0
             return b""
         if op == 0xC1:
             return b""

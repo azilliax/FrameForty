@@ -220,7 +220,7 @@ def test_eject_accepts_no_film_afterwards():
     used to wait for READY and time out (real LS-40, 2026-12-09)."""
     sim, cs = make(n_frames=6)
     cs.ready_timeout_s = 2
-    cs.eject()
+    cs.eject()  # sees 02-04-01, then 06-28-00 once, then 02-3A-00-01
     assert sim.film is False
     assert cs.sense == (2, 0x3A, 0, 1)
     assert not cs.film_present()
