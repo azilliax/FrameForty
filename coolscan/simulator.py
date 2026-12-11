@@ -9,6 +9,8 @@ from __future__ import annotations
 
 import logging
 
+from dataclasses import dataclass
+
 import numpy as np
 
 from .transport import Transport
@@ -25,6 +27,53 @@ class SimulatorError(AssertionError):
     pass
 
 
+@dataclass
+class StripModel:
+    """A physical film strip in the SA-21, laid out like the real 4-frame test strip.
+
+    Positions are scanner units along the strip from the start of window 1.
+    Measured on a real LS-40 + SA-21 (2026-12-10): window 1 starts at the strip's
+    leading edge (a little empty gate first) and overlaps window 2 by ~50 rows at
+    290 dpi; windows 2, 3, ... follow each other with no overlap; each window only
+    captures inside its own slot and repeats its last line past the end.
+    """
+    lead_gate: int = 150      # empty gate before the strip's leading edge
+    lead_clear: int = 80      # clear film before picture 1
+    picture: int = 4150       # picture length
+    gap: int = 170            # clear film between pictures
+    n_pictures: int = 4
+    trail_clear: int = 100    # clear film after the last picture
+    overlap12: int = 500      # window 1 overlaps window 2 by this much
+
+    @property
+    def film_end(self) -> int:
+        return self.lead_gate + self.lead_clear + self.n_pictures * self.picture + \
+            (self.n_pictures - 1) * self.gap + self.trail_clear
+
+    def picture_spans(self) -> list[tuple[int, int]]:
+        a = self.lead_gate + self.lead_clear
+        return [(a + k * (self.picture + self.gap), a + k * (self.picture + self.gap) + self.picture)
+                for k in range(self.n_pictures)]
+
+    def window_start(self, k: int, height: int) -> int:
+        return 0 if k == 1 else height - self.overlap12 + (k - 2) * height
+
+    def values(self, p: float, x: np.ndarray, color: int) -> np.ndarray:
+        """Linear transmission at strip position p, for film column fractions x (0..1)."""
+        if p < self.lead_gate or p >= self.film_end:
+            return np.full(x.shape, 1.0)  # empty gate: lamp straight through
+        if color == 9:
+            return np.full(x.shape, 0.9)
+        base = {1: 0.8, 2: 0.5, 3: 0.3}[color]  # orange negative base
+        for n, (a, b) in enumerate(self.picture_spans()):
+            if a <= p < b:
+                t = (0.55 + 0.2 * np.sin(2 * np.pi * (1.3 * x + p / 523.0 + 0.37 * n))
+                     + 0.15 * np.sin(2 * np.pi * (3.1 * x * (1 + color * 0.1) - p / 1171.0))
+                     + 0.08 * np.cos(2 * np.pi * p / 2389.0))
+                return base * np.clip(t, 0.05, 1.0)
+        return np.full(x.shape, base)
+
+
 class SimulatedLS40(Transport):
     # plausible LS-40 numbers (real values come from the device's inquiry page)
     RES_MAX = 2900
@@ -38,7 +87,7 @@ class SimulatedLS40(Transport):
 
     def __init__(self, film: bool = True, n_frames: int = 1, busy_polls: int = 2, brightness: float = 1.0,
                  channel_gain: tuple[float, float, float] = (1.0, 1.0, 1.0), film_frames: int | None = None,
-                 past_end: str = "nofilm"):
+                 past_end: str = "nofilm", strip: StripModel | None = None):
         self.brightness = brightness  # >1 makes the default exposure clip, like a real bright slide
         self.channel_gain = channel_gain  # per-channel transmission, e.g. a faded slide with a weak blue
         self.film_frames = film_frames    # strip adapter: frames that have film (None = all)
@@ -48,6 +97,7 @@ class SimulatedLS40(Transport):
         if past_end not in ("nofilm", "black"):
             raise ValueError("past_end must be 'nofilm' or 'black'")
         self.past_end = past_end
+        self.strip = strip  # physical strip model (SA-21); overrides film_frames
         self._tur_queue: list[tuple[int, int, int, int]] = []
         self._scan_failed = False
         self.film = film
@@ -259,6 +309,8 @@ class SimulatedLS40(Transport):
                 return b""
             frame = w["y"] // self.FRAME_OFFSET + 1
             empty = self.film_frames is not None and frame > self.film_frames
+            if self.strip is not None:
+                empty = self.strip.window_start(frame, self.BOUNDARY_Y) >= self.strip.film_end
             if empty and self.past_end == "nofilm":
                 # Real LS-40 + SA-21 past the end of the strip (2026-12-09 trace):
                 # 02-04-01, 06-3F-03, 02-3A-00-04 once, then ready; READ fails 05-2C-00.
@@ -276,6 +328,8 @@ class SimulatedLS40(Transport):
                 "samples": w["samples"],
                 "line": 0,
                 "y0": w["y"],
+                "frame": frame,
+                "pitch_y": self.RES_MAX // w["resy"],
                 "empty": empty,
             }
             return b""
@@ -316,9 +370,20 @@ class SimulatedLS40(Transport):
         x = np.arange(W, dtype=np.float64)
         fy = y / max(1, s["height"] - 1)
         planes = []
+        if self.strip is not None and not s.get("empty"):
+            # Position inside this window's slot; past the slot end the real scanner
+            # repeats the last line.
+            local = s["y0"] - (s["frame"] - 1) * self.FRAME_OFFSET + y * s["pitch_y"]
+            local = min(local, self.BOUNDARY_Y - 1)
+            p = self.strip.window_start(s["frame"], self.BOUNDARY_Y) + local
         for c in s["colors"]:
             if s.get("empty"):  # past the end of the strip, "black" variant
                 v = np.zeros(W)
+            elif self.strip is not None:
+                v = self.strip.values(p, (x + 0.5) / W, c)
+                if c != 9:
+                    k = {1: 0, 2: 1, 3: 2}[c]
+                    v = v * self.channel_gain[k] * self.windows[c]["exposure"] / self.DEFAULT_EXPOSURE[c]
             elif c == 9:  # infrared: bright with a few dark "dust" spots
                 v = np.full(W, 0.9)
                 for cx, cy, rad in ((0.3, 0.3, 0.01), (0.7, 0.6, 0.02)):

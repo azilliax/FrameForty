@@ -41,7 +41,12 @@ def open_scanner(args):
     if args.simulate:
         from .simulator import SimulatedLS40
 
-        transport = SimulatedLS40(film=not args.sim_no_film, n_frames=args.sim_frames, brightness=args.sim_brightness)
+        if args.sim_strip:
+            from .simulator import StripModel
+
+            transport = SimulatedLS40(n_frames=6, strip=StripModel())
+        else:
+            transport = SimulatedLS40(film=not args.sim_no_film, n_frames=args.sim_frames, brightness=args.sim_brightness)
         poll = 0.01
     else:
         from .transport import UsbTransport
@@ -142,6 +147,23 @@ def run_scan(cs: Coolscan, s: ScanSettings, args):
             balance = bool(getattr(args, "color", False))
         s.exposure_rgb = meter_exposure(cs, s, balance=balance)
         s.exposure = 1.0
+    img, g = read_scan(cs, s)
+    full = 65535 if g.bytes_per_pixel == 2 else 255
+    if i.n_frames > 1 and looks_empty(img, full):
+        log.warning("Frame %d is all black: probably no film there (past the end of the strip?). "
+                    "The scanner reported %d frame(s).", s.frame, i.n_frames)
+    log_clipping(img, full)
+    return img, g
+
+
+def log_clipping(img, full) -> None:
+    clip = clipped_fraction(img, full)
+    msg = "Clipped highlights: R %.2f%%, G %.2f%%, B %.2f%%" % tuple(100 * c for c in clip)
+    (log.warning if max(clip) > 0.005 else log.info)(msg + (" - consider a lower --exposure" if max(clip) > 0.005 else ""))
+
+
+def read_scan(cs: Coolscan, s: ScanSettings):
+    """Start a scan with settings `s` and read the whole image; returns (img, geometry)."""
     g = cs.start(s)
     log.info("Scanning %d x %d px at %d dpi, %d-bit, %d channel(s)%s",
              g.width, g.height, g.real_resx, g.real_depth, g.n_colors,
@@ -168,13 +190,6 @@ def run_scan(cs: Coolscan, s: ScanSettings, args):
         raise
     cs.finish()
     log.info("Scan finished in %.1f s", time.monotonic() - t0)
-    full = 65535 if g.bytes_per_pixel == 2 else 255
-    if i.n_frames > 1 and looks_empty(img, full):
-        log.warning("Frame %d is all black: probably no film there (past the end of the strip?). "
-                    "The scanner reported %d frame(s).", s.frame, i.n_frames)
-    clip = clipped_fraction(img, full)
-    msg = "Clipped highlights: R %.2f%%, G %.2f%%, B %.2f%%" % tuple(100 * c for c in clip)
-    (log.warning if max(clip) > 0.005 else log.info)(msg + (" - consider a lower --exposure" if max(clip) > 0.005 else ""))
     return img, g
 
 
@@ -200,16 +215,22 @@ def cmd_scan(args) -> int:
         s = build_settings(args, preview=False)
         img, g = run_scan(cs, s, args)
         info = cs.info
+    save_scan(img, g, info, s, args, args.out)
+    return 0
+
+
+def save_scan(img, g, info, s, args, out) -> None:
+    """Write the raw scan (+ infrared, proof) and, with --dust/--color, NAME_final."""
     rgb, ir = split_rgb_ir(img)
     if args.rotate:
         k = -args.rotate // 90
         rgb = np.rot90(rgb, k=k)
         ir = np.rot90(ir, k=k) if ir is not None else None
-    base, ext = _out_paths(args.out)
+    base, ext = _out_paths(out)
     desc = f"{info.vendor} {info.product} fw {info.revision}; {g.real_resx} dpi; {g.real_depth}-bit; " \
            f"{'negative' if s.negative else 'positive'}; exposure {g.exposure}"
-    write_tiff(args.out, np.ascontiguousarray(rgb), dpi=g.real_resx, description=desc)
-    print(f"Saved scan: {args.out} ({rgb.shape[1]} x {rgb.shape[0]}, {rgb.dtype})")
+    write_tiff(out, np.ascontiguousarray(rgb), dpi=g.real_resx, description=desc)
+    print(f"Saved scan: {out} ({rgb.shape[1]} x {rgb.shape[0]}, {rgb.dtype})")
     if ir is not None:
         ir_path = f"{base}_ir{ext or '.tif'}"
         write_tiff(ir_path, np.ascontiguousarray(ir), dpi=g.real_resx, description=desc + "; infrared")
@@ -223,7 +244,81 @@ def cmd_scan(args) -> int:
                          dust=args.dust, color=args.color, sensitivity=args.sensitivity,
                          strength=args.strength, saturation=args.saturation,
                          save_mask=args.save_mask, proof=args.jpeg_proof)
+
+
+def cmd_strip(args) -> int:
+    from dataclasses import replace
+
+    from .strip import join, plan, survey
+
+    base, ext = _out_paths(args.out)
+    ext = ext or ".tif"
+    wanted = None
+    if args.pictures:
+        wanted = {int(v) for v in args.pictures.split(",") if v.strip()}
+    with open_scanner(args) as cs:
+        i = cs.info
+        s = build_settings(args, preview=False)
+        s.depth = 8 if args.depth == "8" else i.maxbits
+        t0 = time.monotonic()
+        lay = survey(cs, s, read_scan, dpi=args.survey_dpi)
+        u = i.unit_mm
+        print(f"Survey: {len(lay.windows)} window(s) with film, {len(lay.pictures)} picture(s) "
+              f"({time.monotonic() - t0:.0f} s); window 1 overlaps window 2 by {lay.overlap12 * u:.1f} mm")
+        for pic in lay.pictures:
+            spans = ", ".join(f"window {p.window}" for p in plan(lay, pic, 0, 0))
+            print(f"  picture {pic.number}: {pic.start * u:6.1f}-{pic.end * u:6.1f} mm along the strip, "
+                  f"{pic.length_mm(u):.1f} mm long, in {spans}")
+        survey_png = f"{base}_survey.png"
+        write_png(survey_png, _survey_montage(lay))
+        print(f"Saved survey: {survey_png}")
+        if args.survey_only:
+            return 0
+        margin = int(round(args.margin / u))
+        reg = int(round(1.0 / u))  # 1 mm of overlap to register window 1 / window 2
+        for pic in lay.pictures:
+            if wanted is not None and pic.number not in wanted:
+                continue
+            parts = plan(lay, pic, margin, reg, pitch=cs.geometry(s).pitchy)
+            main = max(parts, key=lambda p: p.ymax - p.ymin)
+            ps = replace(s, frame=main.window, ymin=main.ymin, ymax=main.ymax, ae=False, aewb=False)
+            if args.autofocus:
+                g0 = cs.geometry(ps)
+                cs.autofocus(g0.focusx, g0.focusy)
+            elif args.focus is None:
+                cs.read_focus()
+            focus = args.focus if args.focus is not None else cs.focus
+            if args.exposure:
+                exp = tuple(args.exposure)
+            elif args.meter:
+                balance = args.meter_balance if args.meter_balance is not None else bool(args.color)
+                exp = meter_exposure(cs, ps, balance=balance)
+            else:
+                exp = tuple(s.exposure_rgb)
+            print(f"Picture {pic.number}: {len(parts)} part(s), focus {focus}, "
+                  f"exposure R,G,B = {exp[0]:.0f}, {exp[1]:.0f}, {exp[2]:.0f}")
+            pieces = []
+            for part in parts:
+                q = replace(s, frame=part.window, ymin=part.ymin, ymax=part.ymax, autofocus=False,
+                            focus=focus, ae=False, aewb=False, exposure=1.0, exposure_rgb=exp)
+                img, g = read_scan(cs, q)
+                pieces.append((part, img))
+            search = 2 * max(w.pitch for w in lay.windows) // g.pitchy + 3
+            img = join(pieces, g.pitchy, search)
+            log_clipping(img, 65535 if g.bytes_per_pixel == 2 else 255)
+            save_scan(img, g, i, s, args, f"{base}_{pic.number}{ext}")
     return 0
+
+
+def _survey_montage(lay) -> np.ndarray:
+    """The survey windows side by side, for a quick look at what was found."""
+    h = max(w.image.shape[0] for w in lay.windows)
+    tiles = []
+    for w in lay.windows:
+        t = np.full((h, w.image.shape[1] + 8, 3), 255, np.uint8)
+        t[: w.image.shape[0], : w.image.shape[1]] = w.image
+        tiles.append(t)
+    return np.concatenate(tiles, axis=1)
 
 
 def process_and_save(rgb, ir, out_path, *, dpi=None, description="", dust=True, color=True,
@@ -324,6 +419,7 @@ def make_parser() -> argparse.ArgumentParser:
     common.add_argument("--sim-no-film", action="store_true", help=argparse.SUPPRESS)
     common.add_argument("--sim-frames", type=int, default=1, help=argparse.SUPPRESS)
     common.add_argument("--sim-brightness", type=float, default=1.6, help=argparse.SUPPRESS)
+    common.add_argument("--sim-strip", action="store_true", help=argparse.SUPPRESS)
 
     p = argparse.ArgumentParser(prog="coolscan", description="Test tool for Nikon Coolscan IV ED (LS-40) and related USB film scanners.")
     p.add_argument("--version", action="version", version=f"coolscan-test {__version__}")
@@ -335,12 +431,15 @@ def make_parser() -> argparse.ArgumentParser:
     sub.add_parser("load", parents=[common], help="load film (strip adapter / feeder)").set_defaults(func=cmd_simple("load"))
     sub.add_parser("reset", parents=[common], help="reset the scanner mechanics").set_defaults(func=cmd_simple("reset"))
 
-    def scan_opts(sp, default_dpi, af_default):
+    def scan_opts(sp, default_dpi, af_default, frames=True):
         sp.add_argument("-o", "--out", required=True, help="output file")
         sp.add_argument("--dpi", type=int, default=default_dpi, help="resolution (rounded to an integer fraction of the maximum)")
-        sp.add_argument("--frame", type=int, default=1, help="frame number on a strip adapter (default 1)")
-        sp.add_argument("--frame-shift", type=float, default=0.0, metavar="MM",
-                        help="move the frame window along the strip by MM millimetres (positive = later on the strip)")
+        if frames:
+            sp.add_argument("--frame", type=int, default=1, help="frame number on a strip adapter (default 1)")
+            sp.add_argument("--frame-shift", type=float, default=0.0, metavar="MM",
+                            help="move the frame window along the strip by MM millimetres (positive = later on the strip)")
+        else:
+            sp.set_defaults(frame=1, frame_shift=0.0)
         sp.add_argument("--negative", action="store_true", help="colour negative film")
         sp.add_argument("--autofocus", action=argparse.BooleanOptionalAction, default=af_default,
                         help=f"autofocus on the frame centre first (default: {'on' if af_default else 'off'}; "
@@ -359,21 +458,19 @@ def make_parser() -> argparse.ArgumentParser:
 
     sc = sub.add_parser("scan", parents=[common], help="full scan to TIFF (16-bit by default)")
     scan_opts(sc, None, True)
-    sc.add_argument("--depth", choices=("8", "max"), default="max", help="8-bit or the scanner's full depth stored as 16-bit (default)")
-    sc.add_argument("--infrared", action="store_true", help="also capture the infrared channel to <name>_ir.tif")
-    sc.add_argument("--samples", type=int, default=1, choices=(1, 2, 4, 8, 16), help="multi-sampling passes")
-    sc.add_argument("--ae", action="store_true", help="scanner auto-exposure before scanning")
-    sc.add_argument("--aewb", action="store_true", help="scanner auto-exposure with white balance")
-    sc.add_argument("--proof", dest="jpeg_proof", action="store_true", help="also write a gamma-corrected 8-bit PNG proof")
-    sc.add_argument("--dust", action="store_true",
-                    help="infrared dust removal into <name>_final.tif (implies --infrared)")
-    sc.add_argument("--color", action="store_true",
-                    help="automatic colour / fade correction into <name>_final.tif (16-bit sRGB); "
-                         "also meters each channel separately")
-    sc.add_argument("--meter-balance", action=argparse.BooleanOptionalAction, default=None,
-                    help="meter each colour channel separately so all use the full range (default: on with --color)")
-    process_opts(sc)
+    full_scan_opts(sc)
     sc.set_defaults(func=cmd_scan)
+
+    st = sub.add_parser("strip", parents=[common],
+                        help="whole pictures from a film strip (SA-21): finds the pictures and joins scan windows")
+    scan_opts(st, None, True, frames=False)
+    full_scan_opts(st, ae=False)
+    st.add_argument("--pictures", type=str, help="comma-separated picture numbers to scan (default: all)")
+    st.add_argument("--survey-only", action="store_true", help="only find the pictures (writes <name>_survey.png)")
+    st.add_argument("--survey-dpi", type=int, default=None, help="resolution of the finding pass (default max/10)")
+    st.add_argument("--margin", type=float, default=0.5, metavar="MM",
+                    help="extra film to keep beyond each end of a picture (default 0.5 mm)")
+    st.set_defaults(func=cmd_strip)
 
     pr = sub.add_parser("process", help="dust removal and colour correction on an existing scan")
     pr.add_argument("input", help="linear RGB TIFF from 'scan' (infrared read from <input>_ir.tif)")
@@ -386,6 +483,24 @@ def make_parser() -> argparse.ArgumentParser:
     process_opts(pr)
     pr.set_defaults(func=cmd_process)
     return p
+
+
+def full_scan_opts(sc, ae: bool = True) -> None:
+    sc.add_argument("--depth", choices=("8", "max"), default="max", help="8-bit or the scanner's full depth stored as 16-bit (default)")
+    sc.add_argument("--infrared", action="store_true", help="also capture the infrared channel to <name>_ir.tif")
+    sc.add_argument("--samples", type=int, default=1, choices=(1, 2, 4, 8, 16), help="multi-sampling passes")
+    if ae:
+        sc.add_argument("--ae", action="store_true", help="scanner auto-exposure before scanning")
+        sc.add_argument("--aewb", action="store_true", help="scanner auto-exposure with white balance")
+    sc.add_argument("--proof", dest="jpeg_proof", action="store_true", help="also write a gamma-corrected 8-bit PNG proof")
+    sc.add_argument("--dust", action="store_true",
+                    help="infrared dust removal into <name>_final.tif (implies --infrared)")
+    sc.add_argument("--color", action="store_true",
+                    help="automatic colour / fade correction into <name>_final.tif (16-bit sRGB); "
+                         "also meters each channel separately")
+    sc.add_argument("--meter-balance", action=argparse.BooleanOptionalAction, default=None,
+                    help="meter each colour channel separately so all use the full range (default: on with --color)")
+    process_opts(sc)
 
 
 def process_opts(sp) -> None:
@@ -401,7 +516,7 @@ def main(argv=None) -> int:
     args = make_parser().parse_args(argv)
     if getattr(args, "dust", False):
         args.infrared = True
-    if getattr(args, "color", False) and getattr(args, "negative", False) and args.command == "scan":
+    if getattr(args, "color", False) and getattr(args, "negative", False) and args.command in ("scan", "strip"):
         print("Error: colour correction for negatives isn't implemented yet (drop --color).", file=sys.stderr)
         return 2
     setup_logging(args)

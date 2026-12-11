@@ -80,7 +80,7 @@ Optional extras:
 * **Focus:** `scan` autofocuses by default; `--no-autofocus` leaves the lens where it is. `preview` doesn't autofocus unless you add `--autofocus`.
 * **Manual exposure:** `--exposure R G B`. The defaults are `1200 1200 1000`.
 * **Multi-sampling:** `--samples 4`.
-* **Strip adapter (SA-21):** `--frame 2`, and so on.
+* **Strip adapter (SA-21):** `python -m coolscan strip -o roll.tif --negative` finds the pictures on the strip and writes each one whole as `roll_1.tif`, `roll_2.tif`, …, plus `roll_survey.png` showing what it found. The SA-21 scans in fixed windows that don't line up with the pictures, so each picture is scanned from two windows and joined. `--survey-only` just finds the pictures; `--pictures 2,3` scans only those. `scan --frame 2` still scans one raw window.
 * **Rotation:** the scanner reads across the film, so a landscape slide comes out on its side. `--rotate 90` turns it upright. Insert slides with the long side of the picture running along the slot. If a slide goes in turned 90°, you'll only see a band across the middle of the picture, with black above and below.
 
 ## What to send back
@@ -106,6 +106,7 @@ If a step works, a sentence on how the image looks also helps: framing, orientat
 coolscan/transport.py  USB access via pyusb/libusb (device lookup, bulk endpoints, raw trace)
 coolscan/protocol.py   Coolscan command layer, ported from SANE coolscan3
 coolscan/imaging.py    line decoding (planar → RGB/IR), 16-bit scaling, TIFF/PNG output
+coolscan/strip.py      strip adapter: finds the pictures and joins scan windows
 coolscan/simulator.py  strict simulated LS-40 used by --simulate and the tests
 coolscan/cli.py        the `coolscan` command
 tests/                 pytest suite (runs against the simulator)
