@@ -256,18 +256,10 @@ def save_scan(img, g, info, s, args, out) -> None:
         rgb = np.rot90(rgb, k=k)
         ir = np.rot90(ir, k=k) if ir is not None else None
     base, ext = _out_paths(out)
-    negative = getattr(args, "negative", None)
-    if negative is None:
-        from .negative import looks_negative
-
-        negative, why = looks_negative(rgb)
-        if negative:
-            print(f"Colour negative film detected ({why}): converting to a positive in NAME_final "
-                  f"(--positive turns this off)")
-        else:
-            log.info("positive film (%s)", why)
+    negative = resolve_film(getattr(args, "negative", None), rgb)
+    film_desc = {"colour": NEGATIVE_DESC, "bw": BW_DESC}.get(negative, "positive")
     desc = f"{info.vendor} {info.product} fw {info.revision}; {g.real_resx} dpi; {g.real_depth}-bit; " \
-           f"{NEGATIVE_DESC if negative else 'positive'}; exposure {g.exposure}"
+           f"{film_desc}; exposure {g.exposure}"
     write_tiff(out, np.ascontiguousarray(rgb), dpi=g.real_resx, description=desc)
     print(f"Saved scan: {out} ({rgb.shape[1]} x {rgb.shape[0]}, {rgb.dtype})")
     if ir is not None:
@@ -378,6 +370,32 @@ def _survey_montage(lay) -> np.ndarray:
 
 
 NEGATIVE_DESC = "colour negative film, uninverted"
+BW_DESC = "black-and-white negative film, uninverted"
+
+
+def resolve_film(choice, rgb, desc: str = ""):
+    """What to convert: "colour" or "bw" (negatives) or False, from --negative/--positive
+    (True/False/None = detect), the scan's description, or the scan itself."""
+    if choice is False:
+        return False
+    if BW_DESC in desc:
+        return "bw"
+    if NEGATIVE_DESC in desc:
+        return "colour"
+    from .negative import film_type
+
+    kind, why = film_type(rgb)
+    if choice is True:
+        return "bw" if kind == "bw" else "colour"
+    if kind == "colour":
+        print(f"Colour negative film detected ({why}): converting to a positive (--positive turns this off)")
+        return "colour"
+    if kind == "bw":
+        print(f"Black-and-white negative film detected ({why}): converting to a greyscale positive "
+              f"(--positive turns this off)")
+        return "bw"
+    log.info("positive film (%s)", why)
+    return False
 
 
 def process_and_save(rgb, ir, out_path, *, dpi=None, description="", dust=True, color=True, negative=False,
@@ -391,6 +409,12 @@ def process_and_save(rgb, ir, out_path, *, dpi=None, description="", dust=True, 
     img = rgb
     notes = []
     mask = None
+    if dust and negative == "bw":
+        # Silver blocks infrared just like it blocks light: the IR channel shows the picture,
+        # so every dark detail would look like dust.
+        print("Dust removal skipped: infrared can't tell dust from the picture on black-and-white "
+              "(silver) film")
+        dust = False
     if dust:
         from .dust import DustParams, remove_dust
 
@@ -404,7 +428,7 @@ def process_and_save(rgb, ir, out_path, *, dpi=None, description="", dust=True, 
         from .negative import invert
 
         t0 = time.time()
-        img, nres = invert(img)
+        img, nres = invert(img, mono=negative == "bw")
         color = True
         notes.append(f"negative converted: {nres.describe()}")
         print(f"Negative conversion: {nres.describe()} ({time.time() - t0:.1f} s)")
@@ -412,13 +436,17 @@ def process_and_save(rgb, ir, out_path, *, dpi=None, description="", dust=True, 
         from .color import ColorParams, correct_color, srgb_icc_profile
 
         t0 = time.time()
-        img, cres = correct_color(img, ir, ColorParams(strength=strength, saturation=saturation))
+        img, cres = correct_color(img, None if negative == "bw" else ir,
+                                  ColorParams(strength=0.0 if negative == "bw" else strength, saturation=saturation))
         icc = srgb_icc_profile()
+        if negative == "bw":
+            img, icc = img[..., 1], None  # greyscale: the three channels are the same
         notes.append(f"colour correction: {cres.describe()}; sRGB")
         print(f"Colour correction: {cres.describe()} ({time.time() - t0:.1f} s)")
     desc = "; ".join(([description] if description else []) + notes)
     write_tiff(out_path, np.ascontiguousarray(img), dpi=dpi, description=desc, icc=icc)
-    print(f"Saved processed scan: {out_path}" + (" (sRGB)" if color else " (linear)"))
+    print(f"Saved processed scan: {out_path}" + (" (greyscale)" if negative == "bw" else " (sRGB)" if color
+                                                  else " (linear)"))
     if save_mask and mask is not None:
         mask_path = f"{base}_mask.png"
         write_png(mask_path, (mask * 255).astype(np.uint8))
@@ -471,17 +499,10 @@ def cmd_process(args) -> int:
     negative = args.negative
     if negative is None and not args.color:
         negative = False  # --no-color: leave a negative as it is
-    if negative is None:
-        if NEGATIVE_DESC in desc:
-            negative = True
-        elif "; negative;" in desc:
-            negative = False  # inverted by the scanner (older versions): refused below with --color
-        else:  # "positive" in older descriptions only meant "not --negative"
-            from .negative import looks_negative
-
-            negative, why = looks_negative(rgb)
-            if negative:
-                print(f"Colour negative film detected ({why}): converting (--positive turns this off)")
+    if negative is None and "; negative;" in desc:
+        negative = False  # inverted by the scanner (older versions): refused below with --color
+    # ("positive" in descriptions from before 2026-12-12 only meant "not --negative")
+    negative = resolve_film(negative, rgb, desc)
     if (args.color or negative) and "; negative;" in desc:
         print("Error: this scan was inverted by the scanner (older versions of this app); it can't be "
               "converted again (use --no-color).", file=sys.stderr)

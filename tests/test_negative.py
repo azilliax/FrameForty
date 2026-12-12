@@ -108,3 +108,51 @@ def test_scan_detects_or_is_told(tmp_path, monkeypatch):
     out = tmp_path / "pos.tif"
     assert cli.main(["scan", "--simulate", "--dpi", "290", "--positive", "-o", str(out)]) == 0
     assert not (tmp_path / "pos_final.tif").exists()   # --positive: left alone
+
+
+def bw_negative(clear_rows=50, h=600, w=800, seed=2, gate=True):
+    """A black-and-white negative of grey steps: neutral clear base (with dust specks and
+    a falloff across), empty gate above, adapter edges."""
+    rng = np.random.default_rng(seed)
+    scene = np.empty((h, w))
+    for i in range(6):
+        scene[:, i * w // 6:(i + 1) * w // 6] = 0.02 * (45 ** (i / 5))
+    dens = 0.65 * -np.log10(np.clip(scene, 1e-4, None) / 0.9)
+    dens = dens.max() - dens
+    lamp = np.array([0.9, 1.0, 0.95]) * 60000
+    clear = 0.6 * lamp
+    neg = clear * 10 ** (-dens[..., None])
+    xs = np.linspace(-1, 1, w)[None, :, None]
+    for r0, r1 in ((40, 40 + clear_rows), (h - clear_rows, h)):
+        neg[r0:r1] = clear * (1 - 0.12 * xs ** 2)
+        specks = rng.random((r1 - r0, w)) > 0.97
+        neg[r0:r1][specks] *= 0.45
+    if gate:
+        neg[:40] = lamp                   # empty gate
+    neg[:, :30] = 300
+    neg[:, w - 25:] = 300
+    neg *= 1 + 0.01 * rng.standard_normal(neg.shape)
+    return np.clip(neg, 0, 65535).astype(np.uint16)
+
+
+def test_bw_negative_detected_and_others_unchanged():
+    from coolscan.negative import film_type
+    assert film_type(bw_negative())[0] == "bw"
+    assert film_type(synthetic_negative()[0])[0] == "colour"
+    assert film_type(sunset_slide())[0] == "positive"
+    # no clear film and no gate: a B&W negative can't be told from a B&W slide
+    assert film_type(bw_negative(clear_rows=0, gate=False))[0] == "positive"
+
+
+def test_bw_negative_converts_to_ordered_grey(tmp_path):
+    raw = tmp_path / "bw.tif"
+    tifffile.imwrite(str(raw), bw_negative(), photometric="rgb")
+    ir = tmp_path / "bw_ir.tif"
+    tifffile.imwrite(str(ir), np.full((600, 800), 30000, np.uint16))
+    assert cli.main(["process", str(raw), "-o", str(tmp_path / "out.tif")]) == 0
+    out = tifffile.imread(str(tmp_path / "out.tif"))
+    assert out.ndim == 2  # greyscale
+    steps = [float(np.median(out[300, int((i + 0.5) * 800 / 6) - 10:int((i + 0.5) * 800 / 6) + 10])) for i in range(6)]
+    assert all(b > a for a, b in zip(steps[1:], steps[2:]))
+    with tifffile.TiffFile(str(tmp_path / "out.tif")) as tf:
+        assert "infrared dust removal" not in tf.pages[0].description

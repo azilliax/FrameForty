@@ -28,6 +28,7 @@ import numpy as np
 from .color import film_window
 
 FILM_GAMMA = 0.6       # colour negative film: density per unit log exposure
+BW_GAMMA = 0.65        # black-and-white negative film, typical development
 BASE_UNIFORM = 0.08    # clear film rows: spread / level below this (real: 0.03-0.06)
 BASE_ORANGE = 0.8      # ... and blue below this fraction of red (real base: 0.28; gate: >1)
 BASE_MIN_ROWS = 10
@@ -44,8 +45,21 @@ class NegativeResult:
         return f"film base ({b}) from {how}"
 
 
-def film_base(rgb: np.ndarray, window: np.ndarray | None = None) -> tuple[np.ndarray, int]:
-    """The orange mask's colour (raw scale) and the number of clear rows it came from."""
+def film_base(rgb: np.ndarray, window: np.ndarray | None = None, orange: bool = True) -> tuple[np.ndarray, int]:
+    """The film base's colour (raw scale) and the number of clear rows it came from.
+
+    `orange`: colour negative (clear rows must be orange). Black-and-white: clear rows are
+    the clear film's plateau (see clear_film_rows).
+    """
+    if not orange:
+        a = rgb[..., :3].astype(np.float64)
+        rows = clear_film_rows(a)
+        W = a.shape[1]
+        med = np.median(a[:, W // 10:W - W // 10], axis=1)
+        if len(rows) >= BASE_MIN_ROWS:
+            return np.median(med[rows], axis=0), len(rows)
+        win = window if window is not None else film_window(a)
+        return np.percentile(a[win], 99.5, axis=0), 0
     a = rgb[..., :3].astype(np.float64)
     W = a.shape[1]
     c = a[:, W // 10:W - W // 10]
@@ -58,14 +72,24 @@ def film_base(rgb: np.ndarray, window: np.ndarray | None = None) -> tuple[np.nda
     return np.percentile(a[win], 99.5, axis=0), 0
 
 
-def invert(rgb: np.ndarray, gamma: float = FILM_GAMMA) -> tuple[np.ndarray, NegativeResult]:
-    """Linear positive (float32, 0 outside the film window) from a linear negative scan."""
+def invert(rgb: np.ndarray, gamma: float | None = None, mono: bool = False) -> tuple[np.ndarray, NegativeResult]:
+    """Linear positive (float32, 0 outside the film window) from a linear negative scan.
+
+    `mono`: black-and-white film. The base is then measured on clear rows of any colour,
+    and the density is averaged over the three channels (less noise); all three output
+    channels are the same.
+    """
+    gamma = gamma or (BW_GAMMA if mono else FILM_GAMMA)
     a = rgb[..., :3].astype(np.float64)
     full = 65535.0 if rgb.dtype == np.uint16 else (255.0 if rgb.dtype == np.uint8 else max(float(a.max()), 1.0))
     win = film_window(a / full)
-    base, n = film_base(a, win)
+    base, n = film_base(a, win, orange=not mono)
     floor = full / 65535.0  # one 16-bit step: keeps log finite
-    pos = np.power(base / np.maximum(a, floor), 1.0 / gamma)
+    if mono:
+        d = np.log10(base / np.maximum(a, floor)).mean(axis=2, keepdims=True)
+        pos = np.repeat(np.power(10.0, d / gamma), 3, axis=2)
+    else:
+        pos = np.power(base / np.maximum(a, floor), 1.0 / gamma)
     pos[~win] = 0.0
     top = np.percentile(pos[win], 99.9, axis=0) if win.any() else np.ones(3)
     pos = np.clip(pos / np.maximum(top, 1e-12), 0.0, 1.0).astype(np.float32)
@@ -110,3 +134,78 @@ def looks_negative(rgb: np.ndarray) -> tuple[bool, str]:
     gr = float(np.median(top[:, 1] / np.maximum(top[:, 0], 1e-9)))
     neg = br < DETECT_BR and gr < DETECT_GR
     return neg, f"least dense film B/R {br:.2f}, G/R {gr:.2f}"
+
+
+# Black-and-white negatives (real 2026-12-12). The film's clear gaps and leader are a
+# bright plateau right across the frame, with dust specks and base texture (so not
+# "uniform"); pixels are neutral once each channel is scaled by the clear film.
+CLEAR_FLAT = 0.6     # a clear row's 10th percentile >= this x its 90th percentile (linear data:
+                     # real clear margins 0.75-0.80 with the falloff across the film, picture
+                     # rows 0.15-0.45; the survey's 0.8 is on gamma-encoded data)
+CLEAR_FRAC = 0.9     # ... and >= this x the clearest film's level
+MONO_CHROMA = 0.12   # median chroma below this: monochrome (real B&W ~0.03-0.05; colour >= 0.45)
+GATE_FRAC = 1.25     # gate vs clear film: real B&W linear raw ~2x (8-bit survey 228 vs 165)
+
+
+def clear_film_rows(a: np.ndarray) -> np.ndarray:
+    """Rows of clear film right across: the bright plateau (B&W gaps, leader), not gate."""
+    W = a.shape[1]
+    c = a[:, W // 10:W - W // 10].mean(axis=2)
+    p10, p90 = np.percentile(c, 10, axis=1), np.percentile(c, 90, axis=1)
+    flat = p10 >= CLEAR_FLAT * np.maximum(p90, 1e-9)
+    if not flat.any():
+        return np.array([], int)
+    # Empty gate (no film at all) is far brighter than clear film: real B&W, linear raw
+    # about 2x. If the flat rows form two levels that far apart, the upper one is gate.
+    top = float(p10[flat].max())
+    # Flat but dense rows (a large even area of picture; real frame 6: raw ~6,100 against
+    # clear film ~40,000) are no candidates for clear film or gate.
+    flat &= p10 >= 0.4 * top
+    upper = flat & (p10 >= top / GATE_FRAC)
+    lower = flat & (p10 < top / GATE_FRAC ** 2)
+    if upper.any() and lower.any():
+        flat = flat & ~upper
+    level = float(np.percentile(p10[flat], 99))
+    return np.flatnonzero(flat & (p10 >= CLEAR_FRAC * level))
+
+
+def chroma(a: np.ndarray, ref: np.ndarray) -> float:
+    """Median colourfulness of film pixels after scaling each channel by `ref`."""
+    n = a / np.maximum(ref, 1e-9)
+    m = n.mean(axis=2)
+    ok = (m > 0.02 * m.max()) & (m < 2.0)
+    if ok.sum() < 100:
+        return -1.0
+    return float(np.median((n.std(axis=2) / np.maximum(m, 1e-9))[ok]))
+
+
+def film_type(rgb: np.ndarray) -> tuple[str, str]:
+    """"colour", "bw" (negatives) or "positive" for a linear raw scan, and why."""
+    neg, why = looks_negative(rgb)
+    if neg:
+        return "colour", why
+    a = rgb[..., :3]
+    step = max(1, min(a.shape[0], a.shape[1]) // 700)
+    a = a[::step, ::step].astype(np.float64)
+    rows = clear_film_rows(a)
+    if len(rows) * step < BASE_MIN_ROWS:
+        return "positive", why
+    W = a.shape[1]
+    base = np.median(np.median(a[rows, W // 10:W - W // 10], axis=1), axis=0)
+    win = film_window(a / max(float(a.max()), 1.0))
+    # Clear base is the least dense film: nothing in the picture is clearly brighter (a flat
+    # band of sunset sky on a slide has a brighter sun). Gate rows are left out.
+    c = a[:, W // 10:W - W // 10].sum(axis=2)
+    p10, p90 = np.percentile(c, 10, axis=1), np.percentile(c, 90, axis=1)
+    gate = (p10 >= CLEAR_FLAT * p90) & (p10 >= GATE_FRAC * base.sum())
+    pic = win.copy()
+    pic[rows] = False
+    pic[gate] = False
+    lum = a[pic].sum(axis=1)
+    clear_top = np.percentile(a[rows][:, W // 10:W - W // 10].sum(axis=2), 99)  # same lamp falloff
+    if len(lum) > 100 and np.percentile(lum, 99) > 1.1 * clear_top:
+        return "positive", why
+    c = chroma(a[win][None], base)
+    if 0 <= c < MONO_CHROMA:
+        return "bw", f"{len(rows) * step} rows of clear film, neutral picture (chroma {c:.3f})"
+    return "positive", why

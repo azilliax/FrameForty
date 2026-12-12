@@ -71,6 +71,9 @@ class StripModel:
     # spacing windows sit closer to their slot's limit: 13% at +32, 31% at +48.)
     end_falloff: float = 0.0006
     width_units: int = 2900
+    # Black-and-white negative (real 2026-12-12): neutral, and the clear gaps carry dust
+    # specks and a brightness falloff across the film, so they aren't "uniform".
+    mono: bool = False
     slot_extra: int = 81      # a slot captures this far past its nominal end before smearing
                               # (real 2026-12-11: +81 for window 4 on two insertions at 4332
                               # spacing; with 4351 the window drifts out of its slot and the
@@ -122,6 +125,18 @@ class StripModel:
             return np.full(x.shape, 1.0)  # empty gate: lamp straight through
         if color == 9:
             return np.full(x.shape, 0.9)
+        if self.mono:
+            for n, (a, b) in enumerate(self.picture_spans()):
+                if a <= p < b:
+                    t = (0.35 + 0.2 * np.sin(2 * np.pi * (1.3 * x + p / 523.0 + 0.37 * n))
+                         + 0.1 * np.sin(2 * np.pi * (3.3 * x - p / 1171.0))
+                         + 0.08 * self.detail(p, x * self.width_units))
+                    return 0.6 * np.clip(t, 0.03, 1.0)
+            clear = 0.6 * (1.0 - 0.12 * (2 * x - 1) ** 2)  # falloff across the film
+            # dust specks: deterministic, a few per row
+            h = np.sin(np.floor(x * self.width_units) * 12.9898 + np.floor(p / 10) * 78.233) * 43758.5453
+            specks = (h - np.floor(h)) > 0.97
+            return np.where(specks, clear * 0.45, clear)
         base = {1: 0.8, 2: 0.5, 3: 0.3}[color]  # orange negative base
         for n, (a, b) in enumerate(self.picture_spans()):
             if a <= p < b:

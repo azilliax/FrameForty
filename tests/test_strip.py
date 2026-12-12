@@ -355,3 +355,27 @@ def test_straight_edge_does_not_locate_window5():
     lay = survey(cs, base_settings(cs), read_scan)
     assert 5 in lay.unlocated and 5 not in lay.starts
     cs.close()
+
+
+def test_bw_strip_gaps_found():
+    """Real (2026-12-12, a 6-frame black-and-white negative strip): the clear gaps carry
+    dust specks and a falloff across the film, so no row passed the uniformity test and
+    the survey reported one 223 mm picture. On monochrome film a gap is a band of clear
+    film right across."""
+    from coolscan.strip import uniform_rows
+    m = StripModel(mono=True)
+    sim, cs, _ = make(m)
+    lay = survey(cs, base_settings(cs), read_scan)
+    assert lay.monochrome
+    assert not any(uniform_rows(w.image)[50:].any() for w in lay.windows[1:4])  # the old rule finds nothing
+    assert len(lay.pictures) == 4
+    for pic, (a, b) in list(zip(lay.pictures, m.picture_spans()))[:3]:
+        assert abs(pic.start - a) <= 20 and abs(pic.end - b) <= 20
+    cs.close()
+
+
+def test_colour_strip_is_not_monochrome():
+    sim, cs, m = make()
+    lay = survey(cs, base_settings(cs), read_scan)
+    assert not lay.monochrome and len(lay.pictures) == 4
+    cs.close()

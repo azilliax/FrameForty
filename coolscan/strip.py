@@ -56,6 +56,18 @@ UNIFORM_STD = 3.0
 # gate at this fraction of the gate level seen at the start of window 1 or more, so a
 # long clear leader isn't taken for the end of the strip.
 GATE_LEVEL = 0.9
+# Black-and-white negatives (real 2026-12-12): the clear gaps between frames carry dust and
+# base texture (row spread 5-8, more than the flattest colour picture rows, 5.5), so
+# UNIFORM_STD misses them. On monochrome film a gap is instead a band that is clear right
+# across: its 10th-percentile brightness at least CLEAR_FRAC of the clearest film (not
+# gate) and at least CLEAR_FLAT of its own 90th percentile. Real B&W: gaps p10 145-165,
+# first frame's brightest rows 133. Only on monochrome film: on colour slides a band of
+# bright sky could pass. Monochrome: the median chroma of film pixels relative to the
+# lamp (gate colour) is below MONO_CHROMA (real B&W 0.03-0.045, colour negatives
+# 0.45-0.74).
+CLEAR_FRAC = 0.8
+CLEAR_FLAT = 0.8
+MONO_CHROMA = 0.12
 MIN_GAP_MM = 0.5         # shorter uniform runs inside a picture are ignored
 MIN_PICTURE_MM = 20.0    # shorter non-uniform runs are edges/noise, not pictures
 LONG_PICTURE_MM = 45.0   # longer than this: probably two pictures with no visible gap
@@ -139,6 +151,7 @@ class Layout:
     starts: dict = field(default_factory=dict)    # measured starts (units) of windows 3, ...
     unlocated: set = field(default_factory=set)   # windows whose position couldn't be measured
     gate_level: float = 0.0                       # survey brightness of the empty gate
+    monochrome: bool = False                      # black-and-white film
     last_window: int | None = None  # window where the survey found the strip's end
 
     def window(self, k: int) -> SurveyWindow:
@@ -173,6 +186,51 @@ def gate_level(img8: np.ndarray) -> float:
     m = c.mean(axis=(1, 2))
     u = uniform_rows(img8)
     return float(m[u].max()) if u.any() else 0.9 * 255
+
+
+def _row_pct(img8: np.ndarray, q) -> np.ndarray:
+    w = img8.shape[1]
+    g = img8[:, w // 10:w - w // 10].astype(np.float64)
+    g = g.mean(axis=2) if g.ndim == 3 else g
+    return np.percentile(g, q, axis=1)
+
+
+def clear_level(images: list[np.ndarray], gate: float) -> float:
+    """Brightness (row 10th percentile, 8-bit) of the clearest film that isn't gate."""
+    p = np.concatenate([_row_pct(im, 10) for im in images])
+    p = p[p < GATE_LEVEL * gate]
+    return float(np.percentile(p, 99.5)) if len(p) else 0.0
+
+
+def clear_rows(img8: np.ndarray, level: float, gate: float) -> np.ndarray:
+    """Rows of clear film right across (B&W gaps and leader): bright, flat, not gate."""
+    p10, p90 = _row_pct(img8, 10), _row_pct(img8, 90)
+    return (p10 >= CLEAR_FRAC * level) & (p10 >= CLEAR_FLAT * p90) & (p10 < GATE_LEVEL * gate)
+
+
+def monochrome(images: list[np.ndarray], gate_rgb: np.ndarray) -> tuple[bool, float]:
+    """Whether the film is black and white: (decision, median chroma against the lamp)."""
+    gl = (np.maximum(gate_rgb, 1.0) / 255.0) ** 2.2
+    vals = []
+    for im in images:
+        w = im.shape[1]
+        lin = (im[:, w // 10:w - w // 10].astype(np.float64) / 255.0) ** 2.2 / gl
+        m = lin.mean(axis=2)
+        ok = (m > 0.02) & (m < 0.9)  # film, not gate or opaque
+        if ok.sum() > 100:
+            vals.append(((lin.std(axis=2) / np.maximum(m, 1e-6))[ok]))
+    if not vals:
+        return False, -1.0
+    c = float(np.median(np.concatenate(vals)))
+    return c < MONO_CHROMA, c
+
+
+def gate_colour(img8: np.ndarray) -> np.ndarray:
+    """The lamp's colour as seen through the empty gate (8-bit), from window 1's brightest rows."""
+    w = img8.shape[1]
+    c = img8[:, w // 10:w - w // 10].astype(np.float64)
+    m = c.mean(axis=(1, 2))
+    return c[m >= 0.97 * m.max()].reshape(-1, 3).mean(axis=0)
 
 
 def gate_rows(img8: np.ndarray, level: float) -> np.ndarray:
@@ -225,7 +283,7 @@ def survey_overlap(images: list[np.ndarray], pitch: int, unit_mm: float) -> tupl
 
 def analyse(images: list[np.ndarray], window_height: int, pitch: int, unit_mm: float,
             overlap12: int | None = None, overlap12_known: bool = True, starts: dict | None = None,
-            unlocated: set | None = None) -> Layout:
+            unlocated: set | None = None, mono: bool | None = None) -> Layout:
     """Find where the pictures are from survey images of windows 1, 2, ... (8-bit gamma RGB).
 
     `overlap12` (units) if already measured; otherwise it is taken from the survey images,
@@ -243,10 +301,19 @@ def analyse(images: list[np.ndarray], window_height: int, pitch: int, unit_mm: f
     for k, img in enumerate(images, start=1):
         lay.windows.append(SurveyWindow(index=k, start=lay.window_start(k), pitch=pitch, image=img))
 
+    if mono is None:
+        mono, chroma = monochrome(images, gate_colour(images[0]))
+    lay.monochrome = mono
+    if mono:
+        gate = gate_level(images[0])
+        level = clear_level(images, gate)
+
     # One row flag per survey row along the strip; where windows overlap, the later window wins.
     pos, flag = [], []
     for w in lay.windows:
         u = uniform_rows(w.image)
+        if mono:
+            u = u | clear_rows(w.image, level, gate)
         for r, v in enumerate(u):
             p = w.start + r * pitch
             if pos and p < pos[-1] + pitch:
