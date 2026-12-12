@@ -3,7 +3,7 @@ import tifffile
 
 from coolscan import cli
 from coolscan.color import correct_color
-from coolscan.negative import film_base, invert
+from coolscan.negative import film_base, invert, looks_negative
 
 BASE = np.array([56500.0, 28300.0, 15850.0])  # real orange mask, LS-40 strip scan 2026-12-12
 
@@ -70,3 +70,41 @@ def test_scan_negative_writes_raw_and_converted(tmp_path):
     # process recognises it from the description
     assert cli.main(["process", str(out), "--no-dust", "-o", str(tmp_path / "again.tif")]) == 0
     assert (tmp_path / "again.tif").exists()
+
+
+def sunset_slide(h=600, w=800):
+    """A slide that is orange almost everywhere, with a near-white sun and highlights."""
+    rng = np.random.default_rng(1)
+    img = np.empty((h, w, 3))
+    img[...] = np.array([0.55, 0.25, 0.08]) * np.linspace(0.3, 1.0, h)[:, None, None]
+    img[100:160, 380:440] = (0.97, 0.93, 0.85)  # the sun
+    img *= 1 + 0.05 * rng.standard_normal(img.shape)
+    img[:, :30] = 0.004
+    img[:, w - 25:] = 0.004  # mount
+    return np.clip(img * 60000, 0, 65535).astype(np.uint16)
+
+
+def test_detects_negatives_and_not_an_orange_slide():
+    neg, _ = synthetic_negative()
+    assert looks_negative(neg)[0]
+    assert looks_negative(synthetic_negative(clear_rows=0)[0])[0]  # no clear rows: least dense film
+    assert not looks_negative(sunset_slide())[0]
+
+
+def test_detection_ignores_empty_gate():
+    """Real: a strip picture whose margin held empty gate (near white, brighter than any
+    film) looked like a slide by its brightest pixels until uniform rows were left out."""
+    neg, _ = synthetic_negative(clear_rows=0)
+    neg[:40] = 64000  # gate rows
+    assert looks_negative(neg)[0]
+
+
+def test_scan_detects_or_is_told(tmp_path, monkeypatch):
+    import coolscan.negative as negmod
+    monkeypatch.setattr(negmod, "looks_negative", lambda rgb: (True, "test"))
+    out = tmp_path / "auto.tif"
+    assert cli.main(["scan", "--simulate", "--dpi", "290", "-o", str(out)]) == 0
+    assert (tmp_path / "auto_final.tif").exists()      # detected: converted
+    out = tmp_path / "pos.tif"
+    assert cli.main(["scan", "--simulate", "--dpi", "290", "--positive", "-o", str(out)]) == 0
+    assert not (tmp_path / "pos_final.tif").exists()   # --positive: left alone

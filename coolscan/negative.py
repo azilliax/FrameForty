@@ -70,3 +70,43 @@ def invert(rgb: np.ndarray, gamma: float = FILM_GAMMA) -> tuple[np.ndarray, Nega
     top = np.percentile(pos[win], 99.9, axis=0) if win.any() else np.ones(3)
     pos = np.clip(pos / np.maximum(top, 1e-12), 0.0, 1.0).astype(np.float32)
     return pos, NegativeResult(base=tuple(float(v) for v in base), base_rows=n)
+
+
+# Auto-detection (real LS-40, 2026-12-12): on 26 colour negative strip pictures the
+# least dense film (the brightest 1% of film pixels, empty gate left out) had B/R
+# 0.25-0.40 and G/R 0.48-0.64; on the slides B/R 1.00-1.07, G/R 1.00-1.44. A sunset
+# slide is orange overall but its brightest parts are near white, so the brightest
+# film is the test, not the average.
+DETECT_BR = 0.6
+DETECT_GR = 0.75
+
+
+def looks_negative(rgb: np.ndarray) -> tuple[bool, str]:
+    """Whether a linear raw scan is an (uninverted) colour negative, and why."""
+    a = rgb[..., :3]
+    step = max(1, min(a.shape[0], a.shape[1]) // 700)
+    a = a[::step, ::step].astype(np.float64)
+    full = float(a.max()) or 1.0
+    W = a.shape[1]
+    c = a[:, W // 10:W - W // 10]
+    med = np.median(c, axis=1)
+    uniform = (c.std(axis=1) / np.maximum(med, 1e-9)).max(axis=1) < BASE_UNIFORM
+    win = film_window(a / full)
+    orange_rows = uniform & (med[:, 2] < BASE_ORANGE * 0.6 * med[:, 0]) & (med[:, 0] > 0.05 * full)
+    if orange_rows.sum() * step >= BASE_MIN_ROWS:
+        # Clear base is the least dense film on a negative: no picture pixel is clearly
+        # brighter. A uniform orange sky on a sunset slide has a brighter sun and highlights.
+        pic = win & ~uniform[:, None]
+        top = np.percentile(a[pic].sum(axis=1), 99) if pic.sum() > 100 else 0.0
+        if np.median(med[orange_rows].sum(axis=1)) >= 0.9 * top:
+            return True, f"{orange_rows.sum() * step} rows of orange clear film"
+    win[uniform] = False  # empty gate (and clear film) fills whole rows
+    px = a[win]
+    if len(px) < 100:
+        return False, "too little film to tell"
+    sm = px.sum(axis=1)
+    top = px[sm >= np.percentile(sm, 99)]
+    br = float(np.median(top[:, 2] / np.maximum(top[:, 0], 1e-9)))
+    gr = float(np.median(top[:, 1] / np.maximum(top[:, 0], 1e-9)))
+    neg = br < DETECT_BR and gr < DETECT_GR
+    return neg, f"least dense film B/R {br:.2f}, G/R {gr:.2f}"

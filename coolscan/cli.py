@@ -129,7 +129,7 @@ def build_settings(args, preview: bool) -> ScanSettings:
         # Negatives are scanned uninverted and converted in software (coolscan/negative.py):
         # the raw scan stays the archival negative, and the scanner's own inversion wasn't
         # consistent between strip windows (2026-12-10). A preview still uses it.
-        negative=bool(args.negative) and preview,
+        negative=bool(args.negative) and preview,  # (None = detect from the scan)
         infrared=getattr(args, "infrared", False),
         samples_per_scan=getattr(args, "samples", 1),
         frame=args.frame or 1,
@@ -256,7 +256,16 @@ def save_scan(img, g, info, s, args, out) -> None:
         rgb = np.rot90(rgb, k=k)
         ir = np.rot90(ir, k=k) if ir is not None else None
     base, ext = _out_paths(out)
-    negative = bool(getattr(args, "negative", False))
+    negative = getattr(args, "negative", None)
+    if negative is None:
+        from .negative import looks_negative
+
+        negative, why = looks_negative(rgb)
+        if negative:
+            print(f"Colour negative film detected ({why}): converting to a positive in NAME_final "
+                  f"(--positive turns this off)")
+        else:
+            log.info("positive film (%s)", why)
     desc = f"{info.vendor} {info.product} fw {info.revision}; {g.real_resx} dpi; {g.real_depth}-bit; " \
            f"{NEGATIVE_DESC if negative else 'positive'}; exposure {g.exposure}"
     write_tiff(out, np.ascontiguousarray(rgb), dpi=g.real_resx, description=desc)
@@ -459,7 +468,20 @@ def cmd_process(args) -> int:
         if xres is not None:
             num, den = xres.value
             dpi = int(round(num / den)) if den else None
-    negative = args.negative or NEGATIVE_DESC in desc
+    negative = args.negative
+    if negative is None and not args.color:
+        negative = False  # --no-color: leave a negative as it is
+    if negative is None:
+        if NEGATIVE_DESC in desc:
+            negative = True
+        elif "; negative;" in desc:
+            negative = False  # inverted by the scanner (older versions): refused below with --color
+        else:  # "positive" in older descriptions only meant "not --negative"
+            from .negative import looks_negative
+
+            negative, why = looks_negative(rgb)
+            if negative:
+                print(f"Colour negative film detected ({why}): converting (--positive turns this off)")
     if (args.color or negative) and "; negative;" in desc:
         print("Error: this scan was inverted by the scanner (older versions of this app); it can't be "
               "converted again (use --no-color).", file=sys.stderr)
@@ -510,9 +532,12 @@ def make_parser() -> argparse.ArgumentParser:
                             help="move the frame window along the strip by MM millimetres (positive = later on the strip)")
         else:
             sp.set_defaults(frame=1, frame_shift=0.0)
-        sp.add_argument("--negative", action="store_true",
+        sp.add_argument("--negative", action="store_true", default=None,
                         help="colour negative film: the raw scan is the uninverted negative, and NAME_final.tif "
-                             "the converted positive (orange mask removed, colour corrected, sRGB)")
+                             "the converted positive (orange mask removed, colour corrected, sRGB). Default: "
+                             "detected from the scan (the orange base)")
+        sp.add_argument("--positive", dest="negative", action="store_false",
+                        help="slide (positive) film: never convert as a negative")
         sp.add_argument("--autofocus", action=argparse.BooleanOptionalAction, default=af_default,
                         help=f"autofocus on the frame centre first (default: {'on' if af_default else 'off'}; "
                              "otherwise the lens stays where it is)")
@@ -550,9 +575,10 @@ def make_parser() -> argparse.ArgumentParser:
     pr.add_argument("-o", "--out", help="output TIFF (default: <input>_final.tif)")
     pr.add_argument("--dust", action=argparse.BooleanOptionalAction, default=True, help="infrared dust removal (default: on)")
     pr.add_argument("--color", action=argparse.BooleanOptionalAction, default=True, help="colour correction (default: on)")
-    pr.add_argument("--negative", action="store_true",
-                    help="the scan is a colour negative: remove the orange mask and invert (automatic for "
-                         "negatives scanned with --negative)")
+    pr.add_argument("--negative", action="store_true", default=None,
+                    help="the scan is a colour negative: remove the orange mask and invert (default: from the "
+                         "scan's description, else detected from the orange base)")
+    pr.add_argument("--positive", dest="negative", action="store_false", help="never convert as a negative")
     pr.add_argument("--proof", dest="jpeg_proof", action="store_true", help="also write an 8-bit PNG proof of the result")
     pr.add_argument("-v", "--verbose", action="store_true", help=argparse.SUPPRESS)
     process_opts(pr)
