@@ -36,31 +36,85 @@ class StripModel:
     leading edge (a little empty gate first) and overlaps window 2 by ~50 rows at
     290 dpi; windows 2, 3, ... follow each other with no overlap; each window only
     captures inside its own slot (up to ~55 units past its nominal end) and
-    repeats its last line after that; ~4 units of film are skipped between windows.
+    repeats its last line after that.
+
+    Measured at 2900 dpi on 2026-12-11 (another insertion of the same strip), and
+    modelled here:
+    * the step between windows 2, 3, ... isn't constant: window 3 started 3 units
+      before window 2's nominal end, window 4 started 6 units after window 3's
+      (2026-12-10 at 1450 dpi: ~4 units skipped between windows 2 and 3);
+    * the strip also moves sideways between windows: -6, -1 and -7 px (units) from
+      window 1 to 2, 2 to 3 and 3 to 4;
+    * past its nominal end a window darkens progressively (window 3: 4% at +8 units,
+      13% at +32, 31% at +48; windows 1 and 2: ~3% at +32);
+    * inside their nominal areas neighbouring windows agree within 1%.
     """
     lead_gate: int = 150      # empty gate before the strip's leading edge
-    lead_clear: int = 80      # clear film before picture 1
-    picture: int = 4150       # picture length
+    lead_clear: int = 100     # clear film before picture 1
+    picture: int = 4060       # picture length
     gap: int = 170            # clear film between pictures
     n_pictures: int = 4
+    last_picture: int = 4010  # the real strip's last picture is ~1 mm shorter (35.4 vs 36.2-36.5 mm)
     trail_clear: int = 100    # clear film after the last picture
-    overlap12: int = 500      # window 1 overlaps window 2 by this much
-    window_gap: int = 4       # film skipped between windows 2, 3, ... (real: ~4 units, 2026-12-10)
-    slot_extra: int = 55      # a window captures this far past its nominal end before smearing
-                              # (real: ~55-68 units, 2026-12-09 and 2026-12-10)
+    overlap12: int = 134      # window 1 overlaps window 2 by this much (real: 1.0-1.2 mm on 2026-12-11)
+    # Film between slot k-1's nominal end and slot k's start, for k = 3, 4, ... (negative =
+    # overlap), with the slot spacing the firmware uses (4332 on the real LS-40). Real
+    # 2026-12-11: -23 and -12 for slots 3 and 4; the last window (5, with the strip's
+    # end) roughly +69 (weak match, uncertain).
+    window_gaps: tuple = (-23, -12, 69, 0)
+    # Sideways position of the film in each window, in units (= px at 2900 dpi), for
+    # windows 1, 2, ...: window k sees film column c at its own column c - x_offsets[k-1].
+    # Real steps 2026-12-11 at 4332 spacing: -5, -2, -3.
+    x_offsets: tuple = (0, -5, -7, -10, -10, -10)
+    # fraction of light lost per unit past a window's nominal end. Real, 4332 spacing
+    # (2026-12-11): ~2-3% at +32, 3-5% at +63, i.e. ~0.0006/unit. (With SANE's 4351
+    # spacing windows sit closer to their slot's limit: 13% at +32, 31% at +48.)
+    end_falloff: float = 0.0006
+    width_units: int = 2900
+    slot_extra: int = 81      # a slot captures this far past its nominal end before smearing
+                              # (real 2026-12-11: +81 for window 4 on two insertions at 4332
+                              # spacing; with 4351 the window drifts out of its slot and the
+                              # limit seen from it shrank to +24)
 
     @property
     def film_end(self) -> int:
-        return self.lead_gate + self.lead_clear + self.n_pictures * self.picture + \
-            (self.n_pictures - 1) * self.gap + self.trail_clear
+        return self.picture_spans()[-1][1] + self.trail_clear
 
     def picture_spans(self) -> list[tuple[int, int]]:
         a = self.lead_gate + self.lead_clear
-        return [(a + k * (self.picture + self.gap), a + k * (self.picture + self.gap) + self.picture)
-                for k in range(self.n_pictures)]
+        spans = [(a + k * (self.picture + self.gap), a + k * (self.picture + self.gap) + self.picture)
+                 for k in range(self.n_pictures)]
+        if self.last_picture:
+            spans[-1] = (spans[-1][0], spans[-1][0] + self.last_picture)
+        return spans
 
     def window_start(self, k: int, height: int) -> int:
-        return 0 if k == 1 else height - self.overlap12 + (k - 2) * (height + self.window_gap)
+        if k == 1:
+            return 0
+        p = height - self.overlap12
+        for j in range(3, k + 1):
+            p += height + self.window_gaps[min(j - 3, len(self.window_gaps) - 1)]
+        return p
+
+    def x_offset(self, k: int) -> int:
+        return self.x_offsets[min(k - 1, len(self.x_offsets) - 1)]
+
+    DETAIL_GRID = 30  # units between the random detail's grid points
+
+    def detail(self, p: float, xu: np.ndarray) -> np.ndarray:
+        """Smooth random texture in -1..1 at strip position p and columns xu (units)."""
+        g = self.__dict__.get("_grid")
+        if g is None:
+            rng = np.random.default_rng(1234)
+            g = rng.uniform(-1, 1, size=(self.film_end // self.DETAIL_GRID + 3,
+                                         self.width_units // self.DETAIL_GRID + 3))
+            self.__dict__["_grid"] = g
+        fy = p / self.DETAIL_GRID
+        fx = np.clip(xu / self.DETAIL_GRID, 0, g.shape[1] - 2.001)
+        i, j = int(fy), np.floor(fx).astype(int)
+        ty, tx = fy - i, fx - j
+        row = g[i] * (1 - ty) + g[i + 1] * ty
+        return row[j] * (1 - tx) + row[j + 1] * tx
 
     def values(self, p: float, x: np.ndarray, color: int) -> np.ndarray:
         """Linear transmission at strip position p, for film column fractions x (0..1)."""
@@ -73,7 +127,9 @@ class StripModel:
             if a <= p < b:
                 t = (0.55 + 0.2 * np.sin(2 * np.pi * (1.3 * x + p / 523.0 + 0.37 * n))
                      + 0.15 * np.sin(2 * np.pi * (3.1 * x * (1 + color * 0.1) - p / 1171.0))
-                     + 0.08 * np.cos(2 * np.pi * p / 2389.0))
+                     + 0.08 * np.cos(2 * np.pi * p / 2389.0)
+                     # fine random 2D detail, like grain and edges: one true sideways match
+                     + 0.08 * self.detail(p, x * self.width_units))
                 return base * np.clip(t, 0.05, 1.0)
         return np.full(x.shape, base)
 
@@ -84,14 +140,14 @@ class SimulatedLS40(Transport):
     RES_MIN = 290 // 2  # gives a resolution list down to 145 dpi
     BOUNDARY_X = 2900   # ~25.4 mm across the film
     BOUNDARY_Y = 4250   # ~37 mm along the film
-    FRAME_OFFSET = int(RES_MAX * 1.5 + 1)  # matches protocol.full_inquiry
     MAXBITS = 12
 
     DEFAULT_EXPOSURE = {1: 120000, 2: 120000, 3: 100000}
 
     def __init__(self, film: bool = True, n_frames: int = 1, busy_polls: int = 2, brightness: float = 1.0,
                  channel_gain: tuple[float, float, float] = (1.0, 1.0, 1.0), film_frames: int | None = None,
-                 past_end: str = "nofilm", strip: StripModel | None = None, burst: int | None = None):
+                 past_end: str = "nofilm", strip: StripModel | None = None, burst: int | None = None,
+                 adapter: str | None = None):
         self.brightness = brightness  # >1 makes the default exposure clip, like a real bright slide
         self.channel_gain = channel_gain  # per-channel transmission, e.g. a faded slide with a weak blue
         self.film_frames = film_frames    # strip adapter: frames that have film (None = all)
@@ -111,6 +167,10 @@ class SimulatedLS40(Transport):
         self.film = film
         self._nofilm_info = 0  # info byte of 02-3A-00: 1 after an eject (real SA-21, 2026-12-09)
         self.n_frames = n_frames
+        # VPD page 0x01 adapter name: "Mount" (MA-20) or "6Strip" (SA-21) on a real LS-40.
+        if adapter is None:
+            adapter = "6Strip" if (strip is not None or n_frames > 1) else "Mount"
+        self.adapter = adapter
         self.busy_polls = busy_polls
         self._busy = 0
         self.state = "idle"
@@ -326,7 +386,9 @@ class SimulatedLS40(Transport):
             if w["kind"] in (0x20, 0x40):  # auto-exposure pass
                 self.exposure.update({1: 98000, 2: 105000, 3: 131000})
                 return b""
-            frame = w["y"] // self.FRAME_OFFSET + 1
+            # Real LS-40 + SA-21 (2026-12-11): a window is placed and limited by the
+            # slot (BOUNDARY_Y units) its start falls in, wherever the host asked for it.
+            frame = w["y"] // self.BOUNDARY_Y + 1
             empty = self.film_frames is not None and frame > self.film_frames
             if self.strip is not None:
                 empty = self.strip.window_start(frame, self.BOUNDARY_Y) >= self.strip.film_end
@@ -365,7 +427,21 @@ class SimulatedLS40(Transport):
             return b""
         raise SimulatorError(f"unhandled opcode 0x{op:02x}")
 
+    # Supported-page lists (VPD page 0x00) read from a real LS-40, firmware 1.05 (2026-12-11).
+    VPD_PAGES = {
+        "Mount": [0x00, 0x01, 0x40, 0x41, 0x50, 0x51, 0x60, 0x61, 0xC1, 0xD1, 0xE1, 0xF0, 0xF8, 0xFB, 0xFC],
+        "6Strip": [0x00, 0x01, 0x40, 0x41, 0x46, 0x50, 0x51, 0x60, 0x61, 0xC1, 0xD1, 0xE1, 0xF0, 0xF8, 0xE2,
+                   0xFB, 0xFC],
+    }
+
     def _inquiry_page(self, page: int) -> bytes:
+        if page == 0x00:
+            pages = self.VPD_PAGES.get(self.adapter, self.VPD_PAGES["Mount"])
+            return bytes([0x06, 0x00, 0x00, len(pages)] + pages)
+        if page == 0x01:
+            # Real layout: 06 01 00 <n> <len> <name> 00, <len> counting the NUL
+            name = self.adapter.encode("ascii") + b"\0"
+            return bytes([0x06, 0x01, 0x00, len(name) + 1, len(name)]) + name
         if page != 0xC1:
             return bytes(4)
         r = bytearray(90)
@@ -405,14 +481,16 @@ class SimulatedLS40(Transport):
         if self.strip is not None and not s.get("empty"):
             # Position inside this window's slot; past the slot end the real scanner
             # repeats the last line.
-            local = s["y0"] - (s["frame"] - 1) * self.FRAME_OFFSET + y * s["pitch_y"]
+            local = s["y0"] - (s["frame"] - 1) * self.BOUNDARY_Y + y * s["pitch_y"]
             local = min(local, self.BOUNDARY_Y + self.strip.slot_extra - 1)
             p = self.strip.window_start(s["frame"], self.BOUNDARY_Y) + local
+            fx = (x + 0.5) / W + self.strip.x_offset(s["frame"]) / self.strip.width_units
+            falloff = 1.0 - self.strip.end_falloff * max(0, local - self.BOUNDARY_Y + 1)
         for c in s["colors"]:
             if s.get("empty"):  # past the end of the strip, "black" variant
                 v = np.zeros(W)
             elif self.strip is not None:
-                v = self.strip.values(p, (x + 0.5) / W, c)
+                v = self.strip.values(p, fx, c) * falloff
                 if c != 9:
                     k = {1: 0, 2: 1, 3: 2}[c]
                     v = v * self.channel_gain[k] * self.windows[c]["exposure"] / self.DEFAULT_EXPOSURE[c]

@@ -58,6 +58,11 @@ def open_scanner(args):
         cs.read_chunk_bytes = args.read_kb * 1024
     try:
         cs.open()
+        if getattr(args, "frame_offset", None):
+            # Experimental (2026-12-11): the SA-21's slots look like 4332 units, not
+            # SANE's 4351; this lets the hardware test measure the windows with it.
+            log.info("frame offset %d (instead of %d)", args.frame_offset, cs.info.frame_offset)
+            cs.info.frame_offset = args.frame_offset
         yield cs
     finally:
         cs.close()
@@ -94,6 +99,7 @@ def cmd_probe(args) -> int:
         print(f"Resolution Y  : optical {i.resy_optical}, {i.resy_min}-{i.resy_max} dpi")
         print(f"Scan area     : {i.boundaryx} x {i.boundaryy} px at {i.resx_max} dpi "
               f"({i.boundaryx * i.unit_mm:.1f} x {i.boundaryy * i.unit_mm:.1f} mm)")
+        print(f"Adapter       : {i.adapter_desc}" + (f" (firmware name {i.adapter!r})" if i.adapter else ""))
         print(f"Frames        : {i.n_frames} (adapter-dependent), frame offset {i.frame_offset}")
         print(f"Focus range   : {i.focus_min}-{i.focus_max}")
         film = cs.film_present()
@@ -120,10 +126,13 @@ def cmd_simple(action):
 def build_settings(args, preview: bool) -> ScanSettings:
     s = ScanSettings(
         preview=preview,
-        negative=args.negative,
+        # Negatives are scanned uninverted and converted in software (coolscan/negative.py):
+        # the raw scan stays the archival negative, and the scanner's own inversion wasn't
+        # consistent between strip windows (2026-12-10). A preview still uses it.
+        negative=bool(args.negative) and preview,  # (None = detect from the scan)
         infrared=getattr(args, "infrared", False),
         samples_per_scan=getattr(args, "samples", 1),
-        frame=args.frame,
+        frame=args.frame or 1,
         subframe_mm=args.frame_shift,
         autofocus=bool(args.autofocus),
         focus=args.focus,
@@ -211,11 +220,30 @@ def cmd_preview(args) -> int:
     return 0
 
 
+# Defaults for the strip-only options, used when `scan` hands over to `strip`.
+STRIP_DEFAULTS = {"pictures": None, "survey_only": False, "survey_dpi": None, "margin": 0.5}
+
+
 def cmd_scan(args) -> int:
     with open_scanner(args) as cs:
-        s = build_settings(args, preview=False)
-        img, g = run_scan(cs, s, args)
-        info = cs.info
+        # With the SA-21 a single window cuts pictures in two (they straddle windows on
+        # the real scanner), so `scan` scans whole pictures unless a window was named.
+        if cs.info.is_strip_adapter and args.frame is None and not args.frame_shift:
+            if args.ae or args.aewb:
+                raise CoolscanError("--ae / --aewb aren't available for strips; drop them or name a "
+                                    "window with --frame N")
+            redirect = True
+        else:
+            redirect = False
+            s = build_settings(args, preview=False)
+            img, g = run_scan(cs, s, args)
+            info = cs.info
+    if redirect:
+        print("SA-21 strip adapter detected: scanning every picture on the strip "
+              "(as `coolscan strip`; use --frame N for one raw window).")
+        for k, v in STRIP_DEFAULTS.items():
+            setattr(args, k, v)
+        return cmd_strip(args)
     save_scan(img, g, info, s, args, args.out)
     return 0
 
@@ -228,8 +256,18 @@ def save_scan(img, g, info, s, args, out) -> None:
         rgb = np.rot90(rgb, k=k)
         ir = np.rot90(ir, k=k) if ir is not None else None
     base, ext = _out_paths(out)
+    negative = getattr(args, "negative", None)
+    if negative is None:
+        from .negative import looks_negative
+
+        negative, why = looks_negative(rgb)
+        if negative:
+            print(f"Colour negative film detected ({why}): converting to a positive in NAME_final "
+                  f"(--positive turns this off)")
+        else:
+            log.info("positive film (%s)", why)
     desc = f"{info.vendor} {info.product} fw {info.revision}; {g.real_resx} dpi; {g.real_depth}-bit; " \
-           f"{'negative' if s.negative else 'positive'}; exposure {g.exposure}"
+           f"{NEGATIVE_DESC if negative else 'positive'}; exposure {g.exposure}"
     write_tiff(out, np.ascontiguousarray(rgb), dpi=g.real_resx, description=desc)
     print(f"Saved scan: {out} ({rgb.shape[1]} x {rgb.shape[0]}, {rgb.dtype})")
     if ir is not None:
@@ -240,9 +278,10 @@ def save_scan(img, g, info, s, args, out) -> None:
         proof = f"{base}_proof.png"
         write_png(proof, gamma_8bit(rgb, 65535 if rgb.dtype == np.uint16 else 255))
         print(f"Saved quick-look proof: {proof}")
-    if args.dust or args.color:
+    if args.dust or args.color or negative:
         process_and_save(rgb, ir, f"{base}_final{ext or '.tif'}", dpi=g.real_resx, description=desc,
-                         dust=args.dust, color=args.color, sensitivity=args.sensitivity,
+                         dust=args.dust, color=args.color or negative, negative=negative,
+                         sensitivity=args.sensitivity,
                          strength=args.strength, saturation=args.saturation,
                          save_mask=args.save_mask, proof=args.jpeg_proof)
 
@@ -250,7 +289,7 @@ def save_scan(img, g, info, s, args, out) -> None:
 def cmd_strip(args) -> int:
     from dataclasses import replace
 
-    from .strip import join, plan, survey
+    from .strip import LAST_WINDOW_LIMIT, join, metering_rows, plan, survey
 
     base, ext = _out_paths(args.out)
     ext = ext or ".tif"
@@ -259,19 +298,19 @@ def cmd_strip(args) -> int:
         wanted = {int(v) for v in args.pictures.split(",") if v.strip()}
     with open_scanner(args) as cs:
         i = cs.info
+        if i.adapter and not i.is_strip_adapter:
+            raise CoolscanError(f"strip mode needs the SA-21 strip film adapter, but the scanner reports: "
+                                f"{i.adapter_desc}. Use `coolscan scan` instead.")
         s = build_settings(args, preview=False)
         s.depth = 8 if args.depth == "8" else i.maxbits
-        if s.negative:
-            # Real LS-40 + SA-21 (2026-12-10): with identical window settings the
-            # scanner inverted window 1 but not windows 2-5, so parts couldn't be joined.
-            log.warning("strip: saving the uninverted film. The scanner's own negative inversion "
-                        "isn't consistent between strip windows; inverting is left to later processing.")
-            s.negative = False
+        # (s.negative is never set here: real LS-40 + SA-21 2026-12-10, the scanner inverted
+        # window 1 but not windows 2-5. Negatives are converted in software instead.)
         t0 = time.monotonic()
         lay = survey(cs, s, read_scan, dpi=args.survey_dpi)
         u = i.unit_mm
+        o12 = f"{lay.overlap12 * u:.1f} mm" if lay.overlap12_known else "an unknown amount (assumed 0)"
         print(f"Survey: {len(lay.windows)} window(s) with film, {len(lay.pictures)} picture(s) "
-              f"({time.monotonic() - t0:.0f} s); window 1 overlaps window 2 by {lay.overlap12 * u:.1f} mm")
+              f"({time.monotonic() - t0:.0f} s); window 1 overlaps window 2 by {o12}")
         for pic in lay.pictures:
             spans = ", ".join(f"window {p.window}" for p in plan(lay, pic, 0, 0))
             print(f"  picture {pic.number}: {pic.start * u:6.1f}-{pic.end * u:6.1f} mm along the strip, "
@@ -287,8 +326,19 @@ def cmd_strip(args) -> int:
             if wanted is not None and pic.number not in wanted:
                 continue
             parts = plan(lay, pic, margin, reg, pitch=cs.geometry(s).pitchy)
+            if parts[-1].open_end:
+                log.warning("picture %d runs to the end of window %d, the last window with film; it may "
+                            "go on past what the scanner can reach (kept up to %.1f mm past that window's end)",
+                            pic.number, parts[-1].window, LAST_WINDOW_LIMIT * u)
+            elif parts[-1].cut_end:
+                log.warning("picture %d: its end lies past what can be scanned and joined reliably "
+                            "(window %d has no film, or can't be registered); the picture stops %.1f mm "
+                            "past window %d's end (up to %.1f mm of the planned range, frame edge and "
+                            "margin, left out)", pic.number, parts[-1].window + 1, LAST_WINDOW_LIMIT * u,
+                            parts[-1].window, parts[-1].cut_end * u)
             main = max(parts, key=lambda p: p.ymax - p.ymin)
-            ps = replace(s, frame=main.window, ymin=main.ymin, ymax=main.ymax, ae=False, aewb=False)
+            m0, m1 = metering_rows(lay, pic, main)  # the picture only: margins may hold empty gate
+            ps = replace(s, frame=main.window, ymin=m0, ymax=m1, ae=False, aewb=False)
             if args.autofocus:
                 g0 = cs.geometry(ps)
                 cs.autofocus(g0.focusx, g0.focusy)
@@ -310,7 +360,7 @@ def cmd_strip(args) -> int:
                             focus=focus, ae=False, aewb=False, exposure=1.0, exposure_rgb=exp)
                 img, g = read_scan(cs, q)
                 pieces.append((part, img))
-            img = join(pieces, g.pitchy)
+            img = join(pieces, g.pitchy, lay.window_height, g.pitchx)
             log_clipping(img, 65535 if g.bytes_per_pixel == 2 else 255)
             save_scan(img, g, i, s, args, f"{base}_{pic.number}{ext}")
     return 0
@@ -327,7 +377,10 @@ def _survey_montage(lay) -> np.ndarray:
     return np.concatenate(tiles, axis=1)
 
 
-def process_and_save(rgb, ir, out_path, *, dpi=None, description="", dust=True, color=True,
+NEGATIVE_DESC = "colour negative film, uninverted"
+
+
+def process_and_save(rgb, ir, out_path, *, dpi=None, description="", dust=True, color=True, negative=False,
                      sensitivity=1.0, strength=1.0, saturation=1.0, save_mask=False, proof=False) -> None:
     """Dust removal and/or colour correction on a linear scan, written as <out_path>.
 
@@ -347,6 +400,14 @@ def process_and_save(rgb, ir, out_path, *, dpi=None, description="", dust=True, 
         notes.append("infrared dust removal")
         print(f"Dust removal: {res.fraction * 100:.2f}% of the film area corrected in {time.time() - t0:.1f} s")
     icc = None
+    if negative:
+        from .negative import invert
+
+        t0 = time.time()
+        img, nres = invert(img)
+        color = True
+        notes.append(f"negative converted: {nres.describe()}")
+        print(f"Negative conversion: {nres.describe()} ({time.time() - t0:.1f} s)")
     if color:
         from .color import ColorParams, correct_color, srgb_icc_profile
 
@@ -407,10 +468,28 @@ def cmd_process(args) -> int:
         if xres is not None:
             num, den = xres.value
             dpi = int(round(num / den)) if den else None
-    if args.color and "; negative;" in desc:
-        print("Error: colour correction for negatives isn't implemented yet (use --no-color).", file=sys.stderr)
+    negative = args.negative
+    if negative is None and not args.color:
+        negative = False  # --no-color: leave a negative as it is
+    if negative is None:
+        if NEGATIVE_DESC in desc:
+            negative = True
+        elif "; negative;" in desc:
+            negative = False  # inverted by the scanner (older versions): refused below with --color
+        else:  # "positive" in older descriptions only meant "not --negative"
+            from .negative import looks_negative
+
+            negative, why = looks_negative(rgb)
+            if negative:
+                print(f"Colour negative film detected ({why}): converting (--positive turns this off)")
+    if (args.color or negative) and "; negative;" in desc:
+        print("Error: this scan was inverted by the scanner (older versions of this app); it can't be "
+              "converted again (use --no-color).", file=sys.stderr)
         return 2
-    process_and_save(rgb, ir, out, dpi=dpi, description=desc, dust=args.dust, color=args.color,
+    if negative and not args.color:
+        print("Error: a negative is always converted with colour correction (drop --no-color).", file=sys.stderr)
+        return 2
+    process_and_save(rgb, ir, out, dpi=dpi, description=desc, dust=args.dust, color=args.color, negative=negative,
                      sensitivity=args.sensitivity, strength=args.strength, saturation=args.saturation,
                      save_mask=args.save_mask, proof=args.jpeg_proof)
     return 0
@@ -424,6 +503,9 @@ def make_parser() -> argparse.ArgumentParser:
     common.add_argument("--read-kb", type=int, metavar="KB",
                         help="image data asked for per READ, in KiB (default 256; 0 = one line per READ, the old way)")
     common.add_argument("--simulate", action="store_true", help="use the built-in simulated LS-40 (no hardware)")
+    common.add_argument("--frame-offset", type=int, metavar="UNITS",
+                        help="experimental: spacing of strip frame windows in scanner units "
+                             "(default from SANE: 4351 on the LS-40; the SA-21's slots look like 4332)")
     common.add_argument("--sim-no-film", action="store_true", help=argparse.SUPPRESS)
     common.add_argument("--sim-frames", type=int, default=1, help=argparse.SUPPRESS)
     common.add_argument("--sim-brightness", type=float, default=1.6, help=argparse.SUPPRESS)
@@ -443,12 +525,19 @@ def make_parser() -> argparse.ArgumentParser:
         sp.add_argument("-o", "--out", required=True, help="output file")
         sp.add_argument("--dpi", type=int, default=default_dpi, help="resolution (rounded to an integer fraction of the maximum)")
         if frames:
-            sp.add_argument("--frame", type=int, default=1, help="frame number on a strip adapter (default 1)")
+            sp.add_argument("--frame", type=int, default=None,
+                            help="frame window on a strip adapter (default 1; with the SA-21, `scan` "
+                                 "without --frame scans whole pictures like `strip`)")
             sp.add_argument("--frame-shift", type=float, default=0.0, metavar="MM",
                             help="move the frame window along the strip by MM millimetres (positive = later on the strip)")
         else:
             sp.set_defaults(frame=1, frame_shift=0.0)
-        sp.add_argument("--negative", action="store_true", help="colour negative film")
+        sp.add_argument("--negative", action="store_true", default=None,
+                        help="colour negative film: the raw scan is the uninverted negative, and NAME_final.tif "
+                             "the converted positive (orange mask removed, colour corrected, sRGB). Default: "
+                             "detected from the scan (the orange base)")
+        sp.add_argument("--positive", dest="negative", action="store_false",
+                        help="slide (positive) film: never convert as a negative")
         sp.add_argument("--autofocus", action=argparse.BooleanOptionalAction, default=af_default,
                         help=f"autofocus on the frame centre first (default: {'on' if af_default else 'off'}; "
                              "otherwise the lens stays where it is)")
@@ -486,6 +575,10 @@ def make_parser() -> argparse.ArgumentParser:
     pr.add_argument("-o", "--out", help="output TIFF (default: <input>_final.tif)")
     pr.add_argument("--dust", action=argparse.BooleanOptionalAction, default=True, help="infrared dust removal (default: on)")
     pr.add_argument("--color", action=argparse.BooleanOptionalAction, default=True, help="colour correction (default: on)")
+    pr.add_argument("--negative", action="store_true", default=None,
+                    help="the scan is a colour negative: remove the orange mask and invert (default: from the "
+                         "scan's description, else detected from the orange base)")
+    pr.add_argument("--positive", dest="negative", action="store_false", help="never convert as a negative")
     pr.add_argument("--proof", dest="jpeg_proof", action="store_true", help="also write an 8-bit PNG proof of the result")
     pr.add_argument("-v", "--verbose", action="store_true", help=argparse.SUPPRESS)
     process_opts(pr)
@@ -520,15 +613,21 @@ def process_opts(sp) -> None:
     sp.add_argument("--saturation", type=float, default=1.0, help="colour: saturation, 1 = unchanged (default 1)")
 
 
+# Commands that run long enough for the computer to idle-sleep (real 2026-12-12: macOS
+# slept 27 minutes mid-strip): they keep it awake while they run.
+AWAKE_COMMANDS = ("preview", "scan", "strip", "process")
+
+
 def main(argv=None) -> int:
     args = make_parser().parse_args(argv)
     if getattr(args, "dust", False):
         args.infrared = True
-    if getattr(args, "color", False) and getattr(args, "negative", False) and args.command in ("scan", "strip"):
-        print("Error: colour correction for negatives isn't implemented yet (drop --color).", file=sys.stderr)
-        return 2
     setup_logging(args)
     try:
+        if args.command in AWAKE_COMMANDS and not getattr(args, "simulate", False):
+            from .awake import keep_awake
+            with keep_awake(args.command):
+                return args.func(args)
         return args.func(args)
     except NoFilmError as e:
         log.error("No film: %s", e)

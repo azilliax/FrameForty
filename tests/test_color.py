@@ -145,9 +145,3 @@ def test_balanced_metering_gives_weak_channel_more_exposure():
     # blue transmits half as much, so it gets about twice the (default-relative) exposure
     assert (b / 1000) / (g / 1200) == pytest.approx(2.0, rel=0.1)
     assert r / g == pytest.approx(1.0, rel=0.05)
-
-
-def test_scan_color_refuses_negatives(capsys):
-    from coolscan.cli import main
-
-    assert main(["scan", "--simulate", "--color", "--negative", "-o", "x.tif"]) == 2
