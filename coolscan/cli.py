@@ -411,11 +411,15 @@ def process_and_save(rgb, ir, out_path, *, dpi=None, description="", dust=True, 
     mask = None
     if dust and negative == "bw":
         # Silver blocks infrared just like it blocks light: the IR channel shows the picture,
-        # so every dark detail would look like dust.
-        print("Dust removal skipped: infrared can't tell dust from the picture on black-and-white "
-              "(silver) film")
-        dust = False
-    if dust:
+        # so marks are found in the picture itself (coolscan/marks.py).
+        from .marks import MarkParams, remove_marks
+
+        img, mres = remove_marks(img, MarkParams.for_sensitivity(sensitivity))
+        mask = mres.mask
+        notes.append(f"dust and scratches removed without infrared: {mres.describe()}")
+        print(f"Dust and scratch removal (from the picture: infrared can't be used on black-and-white "
+              f"film): {mres.describe()} in {mres.seconds:.1f} s")
+    elif dust:
         from .dust import DustParams, remove_dust
 
         t0 = time.time()
