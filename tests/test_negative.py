@@ -156,3 +156,23 @@ def test_bw_negative_converts_to_ordered_grey(tmp_path):
     assert all(b > a for a, b in zip(steps[1:], steps[2:]))
     with tifffile.TiffFile(str(tmp_path / "out.tif")) as tf:
         assert "infrared dust removal" not in tf.pages[0].description
+
+
+def test_bw_with_slanted_strip_end_and_ramps():
+    """Real (2026-12-12, B&W frame at the strip's end): the gate plateau (2x clear film),
+    then rows part gate, part film (the end isn't cut straight), then picture; clear film
+    only at the far end, fading into the picture. Clear film must be the far plateau,
+    not the gate or the ramp rows."""
+    from coolscan.negative import clear_film_rows, film_type
+    neg = bw_negative(clear_rows=30).astype(float)
+    lamp = neg[:40].mean(axis=(0, 1))
+    h, w = neg.shape[:2]
+    neg[40:70] = neg[300:330]              # picture instead of the top clear band
+    for i, r in enumerate(range(40, 60)):  # slanted end: gate in a shrinking part of the row
+        neg[r, :w - 40 * i - 30] = lamp
+    for i, r in enumerate(range(h - 45, h - 30)):  # ramp from picture into the clear end
+        neg[r] = neg[r] * (1 - i / 15) + neg[h - 10] * (i / 15)
+    neg = np.clip(neg, 0, 65535).astype(np.uint16)
+    rows = clear_film_rows(neg.astype(float))
+    assert len(rows) >= 20 and rows.min() >= h - 32
+    assert film_type(neg)[0] == "bw"

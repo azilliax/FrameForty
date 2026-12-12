@@ -359,7 +359,10 @@ def metering_rows(lay: Layout, pic: Picture, part: Part) -> tuple[int, int]:
     lo, hi = part.ymin, min(part.ymax, lay.window_height - 1)
     w = next((v for v in lay.windows if v.index == part.window), None)
     if w is not None and lay.gate_level:
-        g = gate_rows(w.image, lay.gate_level)
+        # rows with gate in any part: the strip's end isn't cut straight (real 2026-12-12:
+        # ~0.4 mm of rows part gate, part film; metered on them, a frame got half the
+        # exposure it needed)
+        g = gate_rows(w.image, lay.gate_level) | (_row_pct(w.image, 90) >= GATE_LEVEL * lay.gate_level)
         at = lambda y: bool(g[min(max(y // pitch, 0), len(g) - 1)])
         if at(lo):
             while lo <= hi and at(lo):

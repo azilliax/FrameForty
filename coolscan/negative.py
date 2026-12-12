@@ -147,26 +147,45 @@ MONO_CHROMA = 0.12   # median chroma below this: monochrome (real B&W ~0.03-0.05
 GATE_FRAC = 1.25     # gate vs clear film: real B&W linear raw ~2x (8-bit survey 228 vs 165)
 
 
+def _plateaus(p10: np.ndarray, flat: np.ndarray) -> list[np.ndarray]:
+    """Runs of consecutive flat rows at a steady level (within 10% of the run's median),
+    at least 3 rows. Ramps (clear film fading into picture, gate into film) aren't."""
+    out = []
+    idx = np.flatnonzero(flat)
+    if not len(idx):
+        return out
+    for run in np.split(idx, np.flatnonzero(np.diff(idx) > 1) + 1):
+        m = np.median(p10[run])
+        steady = run[np.abs(p10[run] - m) <= 0.1 * m]
+        if len(steady) >= 3:
+            out.append(steady)
+    return out
+
+
 def clear_film_rows(a: np.ndarray) -> np.ndarray:
-    """Rows of clear film right across: the bright plateau (B&W gaps, leader), not gate."""
+    """Rows of clear film right across: the bright plateau (B&W gaps, leader), not gate.
+
+    Real B&W strip pictures (2026-12-12): clear margins are plateaus of steady brightness,
+    with ramps into the picture; flat dense picture areas are plateaus far darker; empty
+    gate, where present, is a plateau about 2x brighter than clear film.
+    """
     W = a.shape[1]
     c = a[:, W // 10:W - W // 10].mean(axis=2)
     p10, p90 = np.percentile(c, 10, axis=1), np.percentile(c, 90, axis=1)
     flat = p10 >= CLEAR_FLAT * np.maximum(p90, 1e-9)
-    if not flat.any():
+    plats = _plateaus(p10, flat)
+    if not plats:
         return np.array([], int)
-    # Empty gate (no film at all) is far brighter than clear film: real B&W, linear raw
-    # about 2x. If the flat rows form two levels that far apart, the upper one is gate.
-    top = float(p10[flat].max())
-    # Flat but dense rows (a large even area of picture; real frame 6: raw ~6,100 against
-    # clear film ~40,000) are no candidates for clear film or gate.
-    flat &= p10 >= 0.4 * top
-    upper = flat & (p10 >= top / GATE_FRAC)
-    lower = flat & (p10 < top / GATE_FRAC ** 2)
-    if upper.any() and lower.any():
-        flat = flat & ~upper
-    level = float(np.percentile(p10[flat], 99))
-    return np.flatnonzero(flat & (p10 >= CLEAR_FRAC * level))
+    levels = np.array([np.median(p10[r]) for r in plats])
+    top = levels.max()
+    bright = levels >= 0.4 * top  # flat dense picture areas are far darker
+    # gate: a bright plateau at least GATE_FRAC^2 above another bright one
+    lower = levels[bright & (levels < top / GATE_FRAC ** 2)]
+    if len(lower):
+        bright &= levels < top / GATE_FRAC ** 2
+    level = levels[bright].max()
+    keep = [r for r, v, b in zip(plats, levels, bright) if b and v >= CLEAR_FRAC * level]
+    return np.sort(np.concatenate(keep))
 
 
 def chroma(a: np.ndarray, ref: np.ndarray) -> float:
@@ -197,7 +216,7 @@ def film_type(rgb: np.ndarray) -> tuple[str, str]:
     # band of sunset sky on a slide has a brighter sun). Gate rows are left out.
     c = a[:, W // 10:W - W // 10].sum(axis=2)
     p10, p90 = np.percentile(c, 10, axis=1), np.percentile(c, 90, axis=1)
-    gate = (p10 >= CLEAR_FLAT * p90) & (p10 >= GATE_FRAC * base.sum())
+    gate = p90 >= GATE_FRAC * base.sum()  # gate in any part of the row (the strip's end isn't straight)
     pic = win.copy()
     pic[rows] = False
     pic[gate] = False
