@@ -193,3 +193,11 @@ def test_bw_with_clipped_gate_and_no_ir(tmp_path):
     tifffile.imwrite(str(raw), neg, photometric="rgb")
     assert cli.main(["process", str(raw)]) == 0      # no _ir.tif, dust on by default
     assert (tmp_path / "bwclip_final.tif").exists()
+
+
+def test_bw_slide_with_bright_band_stays_positive():
+    """A neutral slide whose brightest rows are an even, steady band (like sky) passed
+    every clear-film test until clear film had to be the outermost film, at a frame end."""
+    from test_dust import synthetic_frame
+    from coolscan.negative import film_type
+    assert film_type(synthetic_frame()[0])[0] == "positive"

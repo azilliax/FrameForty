@@ -183,6 +183,27 @@ def clear_film_rows(a: np.ndarray, full: float = 65535.0) -> np.ndarray:
     if not ok.any():
         return np.array([], int)
     plats, levels = [r for r, k in zip(plats, ok) if k], levels[ok]
+    # Clear film is at the ends of the frame (gaps and leader along the strip) and stops at
+    # a sharp frame edge: within 3% of the height inwards the film is far denser (real:
+    # clear ~40,000, picture 2,000-8,000 0.35 mm on). A bright, even band of sky on a
+    # black-and-white slide is neither.
+    n = len(p10)
+    reach = max(2, int(0.03 * n))
+    edge = []
+    for r, v in zip(plats, levels):
+        at_start, at_end = r.min() < 0.2 * n, r.max() > 0.8 * n
+        inner = r.max() + reach if at_start else r.min() - reach
+        sharp = 0 <= inner < n and p10[inner] <= 0.6 * v
+        # and it is the outermost film: towards the frame's end there is only flat film
+        # (clear, gate, adapter) or gate in part of the row, no picture
+        outer = np.arange(0, r.min()) if at_start else np.arange(r.max() + 1, n)
+        bare = flat[outer] | (p90[outer] >= min(GATE_FRAC * v, 0.97 * full))
+        outermost = len(outer) == 0 or (~bare).sum() <= max(1, 0.02 * n)
+        edge.append((at_start or at_end) and outermost and (sharp or v >= 0.97 * full))
+    edge = np.array(edge)
+    if not edge.any():
+        return np.array([], int)
+    plats, levels = [r for r, k in zip(plats, edge) if k], levels[edge]
     top = levels.max()
     bright = levels >= 0.4 * top  # flat dense picture areas are far darker
     # gate: a bright plateau at least GATE_FRAC^2 above another bright one
