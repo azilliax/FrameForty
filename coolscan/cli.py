@@ -521,6 +521,21 @@ def cmd_process(args) -> int:
     return 0
 
 
+def cmd_gui(args) -> int:
+    from .gui import serve
+
+    sim = []
+    if args.simulate:
+        if args.sim_strip:
+            sim.append("--sim-strip")
+        if args.sim_frames != 1:
+            sim += ["--sim-frames", str(args.sim_frames)]
+    if not os.path.isdir(args.folder):
+        print(f"Error: folder {args.folder} doesn't exist.", file=sys.stderr)
+        return 2
+    return serve(args.folder, args.port, not args.no_browser, args.simulate, sim)
+
+
 # ---------------------------------------------------------------------- parser
 def make_parser() -> argparse.ArgumentParser:
     common = argparse.ArgumentParser(add_help=False)
@@ -594,6 +609,12 @@ def make_parser() -> argparse.ArgumentParser:
     st.add_argument("--margin", type=float, default=0.5, metavar="MM",
                     help="extra film to keep beyond each end of a picture (default 0.5 mm)")
     st.set_defaults(func=cmd_strip)
+
+    gu = sub.add_parser("gui", parents=[common], help="open the scanner app in your web browser (local only)")
+    gu.add_argument("--folder", default=".", help="where scans are saved (default: the current folder)")
+    gu.add_argument("--port", type=int, default=0, help="port on 127.0.0.1 (default: any free one)")
+    gu.add_argument("--no-browser", action="store_true", help="don't open the browser, just print the address")
+    gu.set_defaults(func=cmd_gui)
 
     pr = sub.add_parser("process", help="dust removal and colour correction on an existing scan")
     pr.add_argument("input", help="linear RGB TIFF from 'scan' (infrared read from <input>_ir.tif)")

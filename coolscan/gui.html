@@ -1,0 +1,276 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Coolscan</title>
+<style>
+  :root {
+    --bg: #f4f4f2; --panel: #ffffff; --ink: #1d1d1b; --muted: #6b6b66; --line: #dcdcd6;
+    --accent: #2f5d8a; --accent-ink: #ffffff; --warn: #9a5b00; --bad: #a12b2b; --ok: #2e6b3a;
+    --view: #262624;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg: #1b1b1a; --panel: #242423; --ink: #ecebe6; --muted: #a09f98; --line: #3a3a37;
+            --accent: #6b9fd1; --accent-ink: #10161c; --warn: #e0a54a; --bad: #e07070; --ok: #7cc08a;
+            --view: #111110; }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; font: 14px/1.4 -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif;
+         background: var(--bg); color: var(--ink); height: 100vh; display: grid;
+         grid-template-columns: 300px 1fr; grid-template-rows: auto 1fr auto; }
+  header { grid-column: 1 / 3; display: flex; align-items: center; gap: 12px; padding: 10px 16px;
+           border-bottom: 1px solid var(--line); background: var(--panel); }
+  header h1 { font-size: 16px; margin: 0; font-weight: 600; }
+  #status { color: var(--muted); font-size: 13px; }
+  #status.busy { color: var(--warn); } #status.err { color: var(--bad); } #status.done { color: var(--ok); }
+  header .spacer { flex: 1; }
+  aside { background: var(--panel); border-right: 1px solid var(--line); overflow-y: auto; padding: 12px 14px; }
+  section { margin-bottom: 18px; }
+  section h2 { font-size: 11px; text-transform: uppercase; letter-spacing: .06em; color: var(--muted);
+               margin: 0 0 8px; font-weight: 600; }
+  label { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin: 6px 0; }
+  label.check { justify-content: flex-start; }
+  select, input[type=text] { font: inherit; padding: 4px 6px; border: 1px solid var(--line); border-radius: 5px;
+                             background: var(--bg); color: var(--ink); min-width: 0; width: 150px; }
+  .seg { display: flex; border: 1px solid var(--line); border-radius: 6px; overflow: hidden; margin: 6px 0; }
+  .seg button { flex: 1; border: 0; border-radius: 0; background: transparent; color: var(--ink); padding: 6px 4px; }
+  .seg button.on { background: var(--accent); color: var(--accent-ink); }
+  button { font: inherit; cursor: pointer; border: 1px solid var(--line); border-radius: 6px; padding: 6px 12px;
+           background: var(--bg); color: var(--ink); }
+  button:hover:not(:disabled) { border-color: var(--accent); }
+  button:disabled { opacity: .45; cursor: default; }
+  button.primary { background: var(--accent); color: var(--accent-ink); border-color: var(--accent); font-weight: 600; }
+  .row { display: flex; gap: 6px; flex-wrap: wrap; }
+  .row button { flex: 1; }
+  .hint { color: var(--muted); font-size: 12px; margin: 4px 0 0; }
+  main { display: grid; grid-template-rows: 1fr auto; min-height: 0; }
+  #viewer { background: var(--view); display: flex; align-items: center; justify-content: center; min-height: 0;
+            position: relative; overflow: hidden; }
+  #viewer img { max-width: 100%; max-height: 100%; object-fit: contain; image-rendering: auto; }
+  #viewer .empty { color: #8d8c86; text-align: center; padding: 24px; }
+  #caption { position: absolute; left: 10px; bottom: 8px; color: #d8d7d0; font-size: 12px;
+             background: rgba(0,0,0,.45); padding: 2px 8px; border-radius: 4px; }
+  #thumbs { display: flex; gap: 6px; padding: 6px; overflow-x: auto; background: var(--panel);
+            border-top: 1px solid var(--line); min-height: 74px; }
+  #thumbs figure { margin: 0; flex: none; cursor: pointer; text-align: center; width: 92px; }
+  #thumbs img { height: 50px; max-width: 92px; object-fit: contain; border: 2px solid transparent; border-radius: 3px;
+                background: #111; display: block; margin: 0 auto; }
+  #thumbs figure.sel img { border-color: var(--accent); }
+  #thumbs figcaption { font-size: 10px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  footer { grid-column: 1 / 3; border-top: 1px solid var(--line); background: var(--panel); }
+  footer summary { padding: 6px 16px; cursor: pointer; color: var(--muted); font-size: 12px; }
+  #log { margin: 0; padding: 6px 16px 10px; height: 170px; overflow-y: auto; font: 12px/1.45 ui-monospace, Menlo, Consolas, monospace;
+         white-space: pre-wrap; color: var(--ink); }
+  #log .w { color: var(--warn); } #log .e { color: var(--bad); } #log .c { color: var(--muted); }
+  #msg { margin: 8px 0 0; font-size: 12px; color: var(--bad); min-height: 1em; }
+  .files select { width: 100%; }
+</style>
+</head>
+<body>
+<header>
+  <h1>Coolscan</h1>
+  <span id="status">Ready</span>
+  <span class="spacer"></span>
+  <span id="folder" class="hint"></span>
+  <button id="stop" disabled title="Stop the current job">Stop</button>
+</header>
+
+<aside>
+  <section>
+    <h2>Scanner</h2>
+    <div class="row">
+      <button data-act="probe" title="Identify the scanner, adapter and film">Check</button>
+      <button data-act="load" title="Pull a strip into the strip adapter">Load</button>
+      <button data-act="eject" title="Eject the slide or strip">Eject</button>
+    </div>
+    <p class="hint" id="scanner-info">Press Check to see the scanner and adapter.</p>
+  </section>
+
+  <section>
+    <h2>Film</h2>
+    <div class="seg" id="film">
+      <button data-v="auto" class="on" title="Detected from the scan">Auto</button>
+      <button data-v="positive" title="Slides">Slide</button>
+      <button data-v="negative" title="Colour or black-and-white negative">Negative</button>
+    </div>
+    <div class="seg" id="mode">
+      <button data-v="scan" class="on" title="One slide, or every picture on a strip">Scan</button>
+      <button data-v="strip" title="Choose pictures on a strip (SA-21)">Strip pictures</button>
+    </div>
+    <label id="pics-row" style="display:none">Pictures <input type="text" id="pictures" placeholder="all, or e.g. 1,3"></label>
+  </section>
+
+  <section>
+    <h2>Scan settings</h2>
+    <label>Resolution <select id="dpi"></select></label>
+    <label>Rotate <select id="rotate">
+      <option value="0">none</option><option value="90">90° right</option>
+      <option value="180">180°</option><option value="270">90° left</option></select></label>
+    <label class="check"><input type="checkbox" id="dust" checked> Dust and scratch removal</label>
+    <label class="check"><input type="checkbox" id="color" checked> Colour correction</label>
+    <label>Name <input type="text" id="name" placeholder="automatic"></label>
+    <div class="row" style="margin-top:10px">
+      <button data-act="preview" title="Quick low-resolution look">Preview</button>
+      <button data-act="go" class="primary" id="go">Scan</button>
+    </div>
+    <p class="hint">Files are saved in the folder shown at the top. An existing name gets a number added, so nothing is overwritten.</p>
+  </section>
+
+  <section class="files">
+    <h2>Process an earlier scan</h2>
+    <select id="raws"></select>
+    <div class="row" style="margin-top:6px"><button data-act="process">Process again</button></div>
+    <p class="hint">Uses the film, dust and colour settings above.</p>
+  </section>
+  <p id="msg"></p>
+</aside>
+
+<main>
+  <div id="viewer"><div class="empty">Load a slide or strip, then press Preview or Scan.</div></div>
+  <div id="thumbs"></div>
+</main>
+
+<footer>
+  <details open><summary>Log</summary><div id="log"></div></details>
+</footer>
+
+<script>
+const T = new URLSearchParams(location.search).get("t");
+const $ = (s) => document.querySelector(s);
+const api = async (path, body) => {
+  const r = await fetch(path, body === undefined ? { headers: { "X-Token": T } }
+    : { method: "POST", headers: { "X-Token": T, "Content-Type": "application/json" }, body: JSON.stringify(body) });
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(j.error || r.statusText);
+  return j;
+};
+const fileUrl = (n) => `/file?t=${encodeURIComponent(T)}&name=${encodeURIComponent(n)}&v=${Date.now()}`;
+
+let polling = null, seen = 0, shown = null, files = [];
+
+function seg(id) {
+  const el = $("#" + id);
+  el.addEventListener("click", (e) => {
+    if (e.target.tagName !== "BUTTON") return;
+    el.querySelectorAll("button").forEach((b) => b.classList.toggle("on", b === e.target));
+    if (id === "mode") { $("#pics-row").style.display = e.target.dataset.v === "strip" ? "" : "none";
+                         $("#go").textContent = e.target.dataset.v === "strip" ? "Scan pictures" : "Scan"; }
+  });
+  return () => el.querySelector("button.on").dataset.v;
+}
+const film = seg("film"), mode = seg("mode");
+
+function settings() {
+  return { film: film(), dpi: $("#dpi").value, rotate: +$("#rotate").value, dust: $("#dust").checked,
+           color: $("#color").checked, name: $("#name").value.trim() || undefined,
+           pictures: $("#pictures").value.trim() };
+}
+
+function setBusy(b) {
+  document.querySelectorAll("aside button").forEach((x) => (x.disabled = b));
+  $("#stop").disabled = !b;
+}
+
+function status(text, cls) { const s = $("#status"); s.textContent = text; s.className = cls || ""; }
+
+function logLines(lines) {
+  const log = $("#log");
+  const atEnd = log.scrollTop + log.clientHeight >= log.scrollHeight - 4;
+  for (const l of lines) {
+    const d = document.createElement("div");
+    d.textContent = l;
+    if (/error|failed|refus/i.test(l)) d.className = "e";
+    else if (/warn|clipped|no film|consider/i.test(l)) d.className = "w";
+    log.appendChild(d);
+  }
+  if (atEnd) log.scrollTop = log.scrollHeight;
+}
+
+function show(name) {
+  shown = name;
+  $("#viewer").innerHTML = `<img alt=""><span id="caption"></span>`;
+  $("#viewer img").src = fileUrl(name);
+  $("#caption").textContent = name;
+  document.querySelectorAll("#thumbs figure").forEach((f) => f.classList.toggle("sel", f.dataset.n === name));
+}
+
+async function refreshFiles() {
+  const r = await api("/api/files");
+  files = r.files;
+  $("#folder").textContent = (r.simulate ? "SIMULATED SCANNER · " : "") + r.folder;
+  if (!$("#dpi").options.length) {
+    $("#dpi").innerHTML = `<option value="">full (2900 dpi)</option>` +
+      r.dpis.slice(1).map((d) => `<option value="${d}">${d} dpi</option>`).join("");
+  }
+  const pics = files.filter((f) => /\.(png|jpe?g)$/i.test(f.name) && !/_mask\.png$/.test(f.name)).slice(0, 60);
+  $("#thumbs").innerHTML = pics.map((f) =>
+    `<figure data-n="${f.name.replace(/"/g, "&quot;")}"><img loading="lazy" src="${fileUrl(f.name)}"><figcaption>${f.name.replace(/</g, "&lt;")}</figcaption></figure>`).join("");
+  document.querySelectorAll("#thumbs figure").forEach((f) => f.addEventListener("click", () => show(f.dataset.n)));
+  const raws = files.filter((f) => /\.tiff?$/i.test(f.name) && !/_(final|ir)\.tiff?$/i.test(f.name));
+  const cur = $("#raws").value;
+  $("#raws").innerHTML = raws.map((f) => `<option>${f.name.replace(/</g, "&lt;")}</option>`).join("") ||
+    `<option value="">(no scans yet)</option>`;
+  if (cur) $("#raws").value = cur;
+}
+
+function summarise(state) {
+  if (state.action === "probe" && state.rc === 0) {
+    const want = /^(Scanner|Adapter|Film loaded)\s*:/;
+    const info = state.allLines.filter((l) => want.test(l.trim()))
+      .map((l) => l.trim().replace(/\s*:\s*/, ": ").replace(/ \(firmware name .*\)$/, "").replace(/, model .*$/, ""));
+    $("#scanner-info").textContent = info.length ? info.join(" · ") : "Scanner found.";
+  }
+}
+
+async function poll() {
+  try {
+    const s = await api(`/api/job?since=${seen}`);
+    if (s.none) return;
+    logLines(s.lines); seen = s.total;
+    poll.all = (poll.all || []).concat(s.lines);
+    if (s.images.length && s.images[0] !== shown) { await refreshFiles(); show(s.images[0]); }
+    if (s.running) { status(`${s.action}… ${Math.round(s.seconds)} s`, "busy"); return; }
+    clearInterval(polling); polling = null; setBusy(false);
+    s.allLines = poll.all;
+    if (s.stopped) status(`Stopped after ${Math.round(s.seconds)} s. If a scan was interrupted, switch the scanner off and on before the next one.`, "err");
+    else if (s.rc === 0) status(`${s.action} finished in ${Math.round(s.seconds)} s`, "done");
+    else status(`${s.action} failed (see the log)`, "err");
+    summarise(s);
+    await refreshFiles();
+    if (s.images.length) show(s.images[0]);
+  } catch (e) { $("#msg").textContent = e.message; }
+}
+
+async function run(req) {
+  $("#msg").textContent = "";
+  try {
+    const s = await api("/api/run", req);
+    $("#log").innerHTML = ""; seen = 0; poll.all = [];
+    logLines([`$ coolscan ${s.command}`]); $("#log").lastChild.className = "c";
+    setBusy(true); status(`${s.action}…`, "busy");
+    polling = setInterval(poll, 600);
+  } catch (e) { $("#msg").textContent = e.message; }
+}
+
+document.querySelector("aside").addEventListener("click", (e) => {
+  const act = e.target.dataset && e.target.dataset.act;
+  if (!act) return;
+  const s = settings();
+  if (act === "go") run({ ...s, action: mode(), infrared: s.dust });
+  else if (act === "preview") run({ ...s, action: "preview", dpi: "" });
+  else if (act === "process") run({ ...s, action: "process", input: $("#raws").value });
+  else run({ action: act });
+});
+
+$("#stop").addEventListener("click", async () => {
+  if (!confirm("Stop the current job?\n\nStopping a scan in the middle of reading leaves the scanner hung: " +
+               "switch it off and on again afterwards.")) return;
+  await api("/api/stop", {});
+});
+
+refreshFiles().catch((e) => ($("#msg").textContent = e.message));
+api("/api/job").then((s) => { if (s.running) { setBusy(true); polling = setInterval(poll, 600); } });
+</script>
+</body>
+</html>
