@@ -315,12 +315,16 @@ def cmd_strip(args) -> int:
             if wanted is not None and pic.number not in wanted:
                 continue
             parts = plan(lay, pic, margin, reg, pitch=cs.geometry(s).pitchy)
-            if parts[-1].cut_end:
-                log.warning("picture %d: its end runs into window %d, which holds the end of the strip and "
-                            "can't be joined reliably; the picture stops %.1f mm past window %d's end "
-                            "(up to %.1f mm of the planned range, frame edge and margin, left out)",
-                            pic.number, parts[-1].window + 1, LAST_WINDOW_LIMIT * u, parts[-1].window,
-                            parts[-1].cut_end * u)
+            if parts[-1].open_end:
+                log.warning("picture %d runs to the end of window %d, the last window with film; it may "
+                            "go on past what the scanner can reach (kept up to %.1f mm past that window's end)",
+                            pic.number, parts[-1].window, LAST_WINDOW_LIMIT * u)
+            elif parts[-1].cut_end:
+                log.warning("picture %d: its end lies past what can be scanned and joined reliably "
+                            "(window %d has no film, or can't be registered); the picture stops %.1f mm "
+                            "past window %d's end (up to %.1f mm of the planned range, frame edge and "
+                            "margin, left out)", pic.number, parts[-1].window + 1, LAST_WINDOW_LIMIT * u,
+                            parts[-1].window, parts[-1].cut_end * u)
             main = max(parts, key=lambda p: p.ymax - p.ymin)
             ps = replace(s, frame=main.window, ymin=main.ymin, ymax=main.ymax, ae=False, aewb=False)
             if args.autofocus:

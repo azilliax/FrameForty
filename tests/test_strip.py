@@ -228,3 +228,33 @@ def test_low_contrast_picture_is_not_a_gap():
     lay = analyse([w1, w2, window([(59, 74)]), w4, w5], 4332, 10, 25.4 / 2900)
     assert len(lay.pictures) == 4
     assert abs(lay.pictures[3].length_mm(25.4 / 2900) - 35.1) < 0.3
+
+
+def test_picture_running_past_the_last_window_with_film():
+    """Real LS-40 + SA-21 (2026-12-12, a 4-picture strip that ends right at picture 4):
+    window 5 has no film, so picture 4's margin must not plan a scan there (the scanner
+    reports no film). The picture stops at window 4's usable limit instead."""
+    m = StripModel(last_picture=3860, trail_clear=0)
+    sim, cs, _ = make(m)
+    lay = survey(cs, base_settings(cs), read_scan)
+    assert max(w.index for w in lay.windows) == 4
+    pic = lay.pictures[-1]
+    parts = plan(lay, pic, margin=57, register_rows=345)
+    assert [p.window for p in parts] == [4]
+    assert parts[-1].ymax == lay.window_height - 1 + LAST_WINDOW_LIMIT
+    assert not parts[-1].open_end  # this picture ends inside window 4
+    out, where, g = scan_picture(cs, base_settings(cs), lay, pic, 580, m)
+    assert check_rows_match_film(out, where, m).max() < 0.01
+    cs.close()
+
+
+def test_picture_cut_by_the_strip_end_is_flagged():
+    """Real (2026-12-12): picture 4 ran on to the strip's end, past window 4; window 5 had
+    no film. The survey can't see past window 4, so the plan flags it as open-ended."""
+    m = StripModel(last_picture=3940, trail_clear=0)   # film ends between window 4 and window 5
+    sim, cs, _ = make(m)
+    lay = survey(cs, base_settings(cs), read_scan)
+    assert max(w.index for w in lay.windows) == 4
+    parts = plan(lay, lay.pictures[-1], margin=57, register_rows=345)
+    assert [p.window for p in parts] == [4] and parts[-1].open_end
+    cs.close()

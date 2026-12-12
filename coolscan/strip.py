@@ -111,6 +111,7 @@ class Part:
     register: bool   # overlaps the previous part physically: join by correlation
     tolerance: int = 0  # units: how far off the predicted overlap may be
     cut_end: int = 0    # units of the planned range left out at the end (last-window tail)
+    open_end: bool = False  # the picture may go on past the last window with film
 
 
 @dataclass
@@ -237,9 +238,12 @@ def plan(lay: Layout, pic: Picture, margin: int, register_rows: int, pitch: int 
     parts: list[Part] = []
     covered = a
     k = 1
+    # Only windows the survey found film in: past them the scanner reports no film
+    # (real SA-21, 2026-12-12: a strip ending right at its last picture had no window 5).
+    last_film = max((w.index for w in lay.windows), default=None)
     while True:
         ws = lay.window_start(k)
-        if ws >= b:
+        if ws >= b or (last_film is not None and k > last_film):
             break
         we = ws + lay.window_height
         lo, hi = max(a, ws, covered), min(b, we)
@@ -264,6 +268,16 @@ def plan(lay: Layout, pic: Picture, margin: int, register_rows: int, pitch: int 
             p.ymax += END_EXTENSION
             nxt.register = True
             nxt.tolerance = max(nxt.tolerance, EXTENSION_TOLERANCE)
+    end = lay.window_start(parts[-1].window) + parts[-1].ymax + 1
+    if b > end and parts[-1].window == last_film and parts[-1].ymax == lay.window_height - 1:
+        # the picture runs past the last window with film: keep what that window captures
+        parts[-1].ymax = lay.window_height - 1 + LAST_WINDOW_LIMIT
+        parts[-1].cut_end = max(0, b - (end + LAST_WINDOW_LIMIT))
+        # The survey only sees up to the window's end: a picture that reaches it may go on
+        # (real 2026-12-12: picture 4 ran to the strip's end, window 5 had no film).
+        pitch_s = lay.windows[-1].pitch if lay.windows else 10
+        parts[-1].open_end = pic.end >= end - 2 * pitch_s
+        return parts
     tail = parts[-1]
     if (lay.last_window and len(parts) > 1 and tail.window == lay.last_window and tail.window > 2
             and tail.ymax - tail.ymin < LAST_TAIL_MAX and parts[-2].ymax >= lay.window_height - 1):
