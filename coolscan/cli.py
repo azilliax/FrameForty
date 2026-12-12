@@ -565,6 +565,11 @@ def process_opts(sp) -> None:
     sp.add_argument("--saturation", type=float, default=1.0, help="colour: saturation, 1 = unchanged (default 1)")
 
 
+# Commands that run long enough for the computer to idle-sleep (real 2026-12-12: macOS
+# slept 27 minutes mid-strip): they keep it awake while they run.
+AWAKE_COMMANDS = ("preview", "scan", "strip", "process")
+
+
 def main(argv=None) -> int:
     args = make_parser().parse_args(argv)
     if getattr(args, "dust", False):
@@ -574,6 +579,10 @@ def main(argv=None) -> int:
         return 2
     setup_logging(args)
     try:
+        if args.command in AWAKE_COMMANDS and not getattr(args, "simulate", False):
+            from .awake import keep_awake
+            with keep_awake(args.command):
+                return args.func(args)
         return args.func(args)
     except NoFilmError as e:
         log.error("No film: %s", e)
