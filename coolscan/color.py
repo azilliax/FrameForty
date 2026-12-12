@@ -48,7 +48,8 @@ class ColorResult:
     gamma: list = field(default_factory=list)
 
     def describe(self) -> str:
-        f = lambda v: ", ".join(f"{x:.0f}" for x in v)
+        # raw scans are 0-65535; a converted negative is 0-1
+        f = lambda v: ", ".join((f"{x:.0f}" if max(self.white) > 2 else f"{x:.4f}") for x in v)
         g = ", ".join(f"{x:.2f}" for x in self.gamma)
         return f"black ({f(self.black)}), white ({f(self.white)}), midtone gamma ({g})"
 

@@ -126,7 +126,10 @@ def cmd_simple(action):
 def build_settings(args, preview: bool) -> ScanSettings:
     s = ScanSettings(
         preview=preview,
-        negative=args.negative,
+        # Negatives are scanned uninverted and converted in software (coolscan/negative.py):
+        # the raw scan stays the archival negative, and the scanner's own inversion wasn't
+        # consistent between strip windows (2026-12-10). A preview still uses it.
+        negative=bool(args.negative) and preview,
         infrared=getattr(args, "infrared", False),
         samples_per_scan=getattr(args, "samples", 1),
         frame=args.frame or 1,
@@ -253,8 +256,9 @@ def save_scan(img, g, info, s, args, out) -> None:
         rgb = np.rot90(rgb, k=k)
         ir = np.rot90(ir, k=k) if ir is not None else None
     base, ext = _out_paths(out)
+    negative = bool(getattr(args, "negative", False))
     desc = f"{info.vendor} {info.product} fw {info.revision}; {g.real_resx} dpi; {g.real_depth}-bit; " \
-           f"{'negative' if s.negative else 'positive'}; exposure {g.exposure}"
+           f"{NEGATIVE_DESC if negative else 'positive'}; exposure {g.exposure}"
     write_tiff(out, np.ascontiguousarray(rgb), dpi=g.real_resx, description=desc)
     print(f"Saved scan: {out} ({rgb.shape[1]} x {rgb.shape[0]}, {rgb.dtype})")
     if ir is not None:
@@ -265,9 +269,10 @@ def save_scan(img, g, info, s, args, out) -> None:
         proof = f"{base}_proof.png"
         write_png(proof, gamma_8bit(rgb, 65535 if rgb.dtype == np.uint16 else 255))
         print(f"Saved quick-look proof: {proof}")
-    if args.dust or args.color:
+    if args.dust or args.color or negative:
         process_and_save(rgb, ir, f"{base}_final{ext or '.tif'}", dpi=g.real_resx, description=desc,
-                         dust=args.dust, color=args.color, sensitivity=args.sensitivity,
+                         dust=args.dust, color=args.color or negative, negative=negative,
+                         sensitivity=args.sensitivity,
                          strength=args.strength, saturation=args.saturation,
                          save_mask=args.save_mask, proof=args.jpeg_proof)
 
@@ -289,12 +294,8 @@ def cmd_strip(args) -> int:
                                 f"{i.adapter_desc}. Use `coolscan scan` instead.")
         s = build_settings(args, preview=False)
         s.depth = 8 if args.depth == "8" else i.maxbits
-        if s.negative:
-            # Real LS-40 + SA-21 (2026-12-10): with identical window settings the
-            # scanner inverted window 1 but not windows 2-5, so parts couldn't be joined.
-            log.warning("strip: saving the uninverted film. The scanner's own negative inversion "
-                        "isn't consistent between strip windows; inverting is left to later processing.")
-            s.negative = False
+        # (s.negative is never set here: real LS-40 + SA-21 2026-12-10, the scanner inverted
+        # window 1 but not windows 2-5. Negatives are converted in software instead.)
         t0 = time.monotonic()
         lay = survey(cs, s, read_scan, dpi=args.survey_dpi)
         u = i.unit_mm
@@ -367,7 +368,10 @@ def _survey_montage(lay) -> np.ndarray:
     return np.concatenate(tiles, axis=1)
 
 
-def process_and_save(rgb, ir, out_path, *, dpi=None, description="", dust=True, color=True,
+NEGATIVE_DESC = "colour negative film, uninverted"
+
+
+def process_and_save(rgb, ir, out_path, *, dpi=None, description="", dust=True, color=True, negative=False,
                      sensitivity=1.0, strength=1.0, saturation=1.0, save_mask=False, proof=False) -> None:
     """Dust removal and/or colour correction on a linear scan, written as <out_path>.
 
@@ -387,6 +391,14 @@ def process_and_save(rgb, ir, out_path, *, dpi=None, description="", dust=True, 
         notes.append("infrared dust removal")
         print(f"Dust removal: {res.fraction * 100:.2f}% of the film area corrected in {time.time() - t0:.1f} s")
     icc = None
+    if negative:
+        from .negative import invert
+
+        t0 = time.time()
+        img, nres = invert(img)
+        color = True
+        notes.append(f"negative converted: {nres.describe()}")
+        print(f"Negative conversion: {nres.describe()} ({time.time() - t0:.1f} s)")
     if color:
         from .color import ColorParams, correct_color, srgb_icc_profile
 
@@ -447,10 +459,15 @@ def cmd_process(args) -> int:
         if xres is not None:
             num, den = xres.value
             dpi = int(round(num / den)) if den else None
-    if args.color and "; negative;" in desc:
-        print("Error: colour correction for negatives isn't implemented yet (use --no-color).", file=sys.stderr)
+    negative = args.negative or NEGATIVE_DESC in desc
+    if (args.color or negative) and "; negative;" in desc:
+        print("Error: this scan was inverted by the scanner (older versions of this app); it can't be "
+              "converted again (use --no-color).", file=sys.stderr)
         return 2
-    process_and_save(rgb, ir, out, dpi=dpi, description=desc, dust=args.dust, color=args.color,
+    if negative and not args.color:
+        print("Error: a negative is always converted with colour correction (drop --no-color).", file=sys.stderr)
+        return 2
+    process_and_save(rgb, ir, out, dpi=dpi, description=desc, dust=args.dust, color=args.color, negative=negative,
                      sensitivity=args.sensitivity, strength=args.strength, saturation=args.saturation,
                      save_mask=args.save_mask, proof=args.jpeg_proof)
     return 0
@@ -493,7 +510,9 @@ def make_parser() -> argparse.ArgumentParser:
                             help="move the frame window along the strip by MM millimetres (positive = later on the strip)")
         else:
             sp.set_defaults(frame=1, frame_shift=0.0)
-        sp.add_argument("--negative", action="store_true", help="colour negative film")
+        sp.add_argument("--negative", action="store_true",
+                        help="colour negative film: the raw scan is the uninverted negative, and NAME_final.tif "
+                             "the converted positive (orange mask removed, colour corrected, sRGB)")
         sp.add_argument("--autofocus", action=argparse.BooleanOptionalAction, default=af_default,
                         help=f"autofocus on the frame centre first (default: {'on' if af_default else 'off'}; "
                              "otherwise the lens stays where it is)")
@@ -531,6 +550,9 @@ def make_parser() -> argparse.ArgumentParser:
     pr.add_argument("-o", "--out", help="output TIFF (default: <input>_final.tif)")
     pr.add_argument("--dust", action=argparse.BooleanOptionalAction, default=True, help="infrared dust removal (default: on)")
     pr.add_argument("--color", action=argparse.BooleanOptionalAction, default=True, help="colour correction (default: on)")
+    pr.add_argument("--negative", action="store_true",
+                    help="the scan is a colour negative: remove the orange mask and invert (automatic for "
+                         "negatives scanned with --negative)")
     pr.add_argument("--proof", dest="jpeg_proof", action="store_true", help="also write an 8-bit PNG proof of the result")
     pr.add_argument("-v", "--verbose", action="store_true", help=argparse.SUPPRESS)
     process_opts(pr)
@@ -574,9 +596,6 @@ def main(argv=None) -> int:
     args = make_parser().parse_args(argv)
     if getattr(args, "dust", False):
         args.infrared = True
-    if getattr(args, "color", False) and getattr(args, "negative", False) and args.command in ("scan", "strip"):
-        print("Error: colour correction for negatives isn't implemented yet (drop --color).", file=sys.stderr)
-        return 2
     setup_logging(args)
     try:
         if args.command in AWAKE_COMMANDS and not getattr(args, "simulate", False):
