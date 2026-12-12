@@ -263,7 +263,7 @@ def test_picture_cut_by_the_strip_end_is_flagged():
 def test_metering_ignores_the_margin_over_empty_gate():
     """Real (2026-12-12, flipped strip): picture 1 began 1.4 mm into window 1, so its 0.5 mm
     margin reached the empty gate before the strip and metering exposed for the gate:
-    3x too dark. Metering now uses the picture's own rows."""
+    3x too dark. Metering now leaves out empty gate (but keeps the clear film)."""
     from coolscan.metering import meter_exposure
     from coolscan.strip import metering_rows
     m = StripModel(lead_gate=150, lead_clear=10)
@@ -275,7 +275,9 @@ def test_metering_ignores_the_margin_over_empty_gate():
         parts = plan(lay, pic, margin=57, register_rows=114)
         main = max(parts, key=lambda p: p.ymax - p.ymin)
         m0, m1 = metering_rows(lay, pic, main)
-        assert lay.window_start(main.window) + m0 >= pic.start
+        # no empty gate metered, but the clear film of the margins is (negative base)
+        assert lay.window_start(main.window) + m0 >= m.lead_gate
+        assert m0 <= main.ymin + 30 or pic.number == 1
         exps.append(meter_exposure(cs, replace(s, frame=main.window, ymin=m0, ymax=m1))[1])
     assert abs(exps[0] / exps[1] - 1) < 0.05
     cs.close()
@@ -323,4 +325,33 @@ def test_picture_starting_in_the_window_overlap_uses_the_later_window():
     assert lay.window_start(2) < pic.start - 57 < lay.window_height
     parts = plan(lay, pic, margin=57, register_rows=114)
     assert parts[0].window == 2
+    cs.close()
+
+
+def test_window5_located_when_it_overlaps_window4():
+    """Real (2026-12-12, 3-picture strip with a long leader): window 5 started ~424 units
+    before window 4's end (grain match 0.96 on four blocks), not 18 like slots 3 and 4.
+    The survey locates it, and the picture running into it is joined there."""
+    m = StripModel(lead_clear=4250 - 150 - 150, overlap12=290, n_pictures=3, last_picture=4060,
+                   window_gaps=(-23, -12, -424, 0))
+    sim, cs, _ = make(m)
+    lay = survey(cs, base_settings(cs), read_scan)
+    H = lay.window_height
+    assert 5 in lay.starts and abs(lay.starts[5] - m.window_start(5, H)) <= 2 * lay.windows[0].pitch
+    pic = lay.pictures[-1]
+    parts = plan(lay, pic, margin=57, register_rows=114)
+    assert parts[-1].window == 5 and not parts[-1].cut_end
+    out, where, g = scan_picture(cs, base_settings(cs), lay, pic, 580, m)
+    assert check_rows_match_film(out, where, m).max() < 0.01
+    cs.close()
+
+
+def test_straight_edge_does_not_locate_window5():
+    """In the simulator a block of clear film meeting the empty gate matched the end of a
+    picture in window 4 (correlation 0.93, at the sideways search limit). Such a block
+    is now rejected, and window 5 stays unlocated."""
+    m = StripModel(lead_gate=150, lead_clear=10)
+    sim, cs, _ = make(m)
+    lay = survey(cs, base_settings(cs), read_scan)
+    assert 5 in lay.unlocated and 5 not in lay.starts
     cs.close()

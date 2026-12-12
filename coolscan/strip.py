@@ -69,6 +69,10 @@ OVERLAP12_MAX = 685       # units (6 mm): how far into window 1 to look
 FINE_BLOCK = 40           # rows (units) of window 2 to look for
 FINE_COLUMNS = 1200       # central columns used (speed)
 FINE_MIN_SCORE = 0.5
+# Slot 5 isn't placed like slots 3 and 4 (which overlap the previous window by 5-24 units):
+# real 2026-12-12, window 5 started ~424 units before window 4's end on one strip (grain
+# match 0.96) but after window 4's end on another. So window 5 is located by measurement.
+LOCATE_WINDOWS = (5,)
 # A window keeps capturing real film ~55-68 units past its nominal end before it
 # smears (real LS-40, 2026-12-09/10), and ~4 units are skipped between windows
 # 2, 3, ... So a part that runs to its window's end is extended by this much, and
@@ -79,16 +83,14 @@ SIDEWAYS_TOLERANCE = 24   # units: how far the strip may move sideways between w
 # Windows 3, 4, ... overlap the previous one by about this much with the firmware's slot
 # spacing (real LS-40, 4332 spacing, 2026-12-11: 23 and 12 units).
 WINDOW_OVERLAP = 18
-# The window holding the strip's end is placed differently (real: ~+69 past the previous
-# window's end, uncertain) and can't be registered: the previous window's usable rows end
-# at +81, darkened and soft. So a short tail of a picture in that window is left out and
-# the picture ends LAST_WINDOW_LIMIT units past the previous window's end instead.
+# A window still captures real film to ~+81 past its end (real 2026-12-11). When the next
+# window can't be located (see LOCATE_WINDOWS), a picture running into it stops
+# LAST_WINDOW_LIMIT units past the previous window's end instead, with a warning.
 LAST_WINDOW_LIMIT = 72
 # Light lost per unit past a window's nominal end, for rows no other window covers (the
 # end of a picture stopped at LAST_WINDOW_LIMIT). Real, 4332 spacing, 2026-12-11: windows
 # 1-3 lost ~2-3% at +32 and 3-5% at +63 (0.0005-0.0008 per unit).
 END_FALLOFF = 0.0006
-LAST_TAIL_MAX = 340       # units (3 mm): longer tails are scanned and joined as usual
 JOIN_MIN_SCORE = 0.3      # band-passed correlation: real joins 0.90-0.97 at 2900 dpi, no match < 0.1;
                           # lower resolutions score less (sideways shifts of a fraction of a pixel)
 
@@ -134,6 +136,9 @@ class Layout:
     overlap12: int      # units window 1 overlaps window 2 (0 = none found)
     pictures: list[Picture] = field(default_factory=list)
     overlap12_known: bool = True  # False: not measurable, window 2 assumed to follow window 1
+    starts: dict = field(default_factory=dict)    # measured starts (units) of windows 3, ...
+    unlocated: set = field(default_factory=set)   # windows whose position couldn't be measured
+    gate_level: float = 0.0                       # survey brightness of the empty gate
     last_window: int | None = None  # window where the survey found the strip's end
 
     def window(self, k: int) -> SurveyWindow:
@@ -141,9 +146,13 @@ class Layout:
 
     def window_start(self, k: int) -> int:
         """Start of window k along the strip, also for windows not surveyed."""
+        if k in self.starts:
+            return self.starts[k]
         if k == 1:
             return 0
-        return self.window_height - self.overlap12 + (k - 2) * (self.window_height - WINDOW_OVERLAP)
+        if k == 2:
+            return self.window_height - self.overlap12
+        return self.window_start(k - 1) + self.window_height - WINDOW_OVERLAP
 
 
 # ---------------------------------------------------------------------- analysis
@@ -215,7 +224,8 @@ def survey_overlap(images: list[np.ndarray], pitch: int, unit_mm: float) -> tupl
 
 
 def analyse(images: list[np.ndarray], window_height: int, pitch: int, unit_mm: float,
-            overlap12: int | None = None, overlap12_known: bool = True) -> Layout:
+            overlap12: int | None = None, overlap12_known: bool = True, starts: dict | None = None,
+            unlocated: set | None = None) -> Layout:
     """Find where the pictures are from survey images of windows 1, 2, ... (8-bit gamma RGB).
 
     `overlap12` (units) if already measured; otherwise it is taken from the survey images,
@@ -228,7 +238,8 @@ def analyse(images: list[np.ndarray], window_height: int, pitch: int, unit_mm: f
             if len(images) >= 2:
                 log.warning("no overlap found between windows 1 and 2 (best correlation %.3f); "
                             "joining them end to end", score)
-    lay = Layout(windows=[], window_height=window_height, overlap12=overlap12, overlap12_known=overlap12_known)
+    lay = Layout(windows=[], window_height=window_height, overlap12=overlap12, overlap12_known=overlap12_known,
+                 starts=dict(starts or {}), unlocated=set(unlocated or ()))
     for k, img in enumerate(images, start=1):
         lay.windows.append(SurveyWindow(index=k, start=lay.window_start(k), pitch=pitch, image=img))
 
@@ -269,36 +280,68 @@ def analyse(images: list[np.ndarray], window_height: int, pitch: int, unit_mm: f
 
 
 def metering_rows(lay: Layout, pic: Picture, part: Part) -> tuple[int, int]:
-    """Rows (ymin, ymax, window units) of `part` to meter `pic` on: the picture only.
+    """Rows (ymin, ymax, window units) of `part` to meter `pic` on.
 
-    Not the margins, which can reach the empty gate before the strip (real 2026-12-12:
-    a picture 1.4 mm into window 1 was metered on the gate and came out 3x too dark),
-    nor rows past the window's end. Two survey rows in from each edge.
+    The part's rows inside its window, without empty gate (real 2026-12-12: a picture
+    1.4 mm into window 1 had its margin over the gate and came out 3x too dark). The clear
+    film in the margins stays in: metered on the picture alone, a negative's clear base
+    clipped (real: R up to 2.9% of the picture), and negative conversion needs it.
     """
-    ws = lay.window_start(part.window)
-    edge = 2 * (lay.windows[0].pitch if lay.windows else 10)
-    lo = max(part.ymin, pic.start - ws + edge)
-    hi = min(part.ymax, pic.end - ws - 1 - edge, lay.window_height - 1)
-    if hi - lo < 4 * edge:
-        lo, hi = part.ymin, min(part.ymax, lay.window_height - 1)
+    pitch = lay.windows[0].pitch if lay.windows else 10
+    edge = 2 * pitch
+    lo, hi = part.ymin, min(part.ymax, lay.window_height - 1)
+    w = next((v for v in lay.windows if v.index == part.window), None)
+    if w is not None and lay.gate_level:
+        g = gate_rows(w.image, lay.gate_level)
+        at = lambda y: bool(g[min(max(y // pitch, 0), len(g) - 1)])
+        if at(lo):
+            while lo <= hi and at(lo):
+                lo += pitch
+            lo += edge
+        if at(hi):
+            while hi >= lo and at(hi):
+                hi -= pitch
+            hi -= edge
+    if hi - lo < 4 * edge:  # hardly anything left: the picture alone
+        ws = lay.window_start(part.window)
+        lo = max(part.ymin, pic.start - ws + edge)
+        hi = min(part.ymax, pic.end - ws - 1 - edge, lay.window_height - 1)
     return lo, hi
 
 
-def measure_overlap12(cs: Coolscan, s0: ScanSettings, read_scan) -> tuple[int, int, float]:
-    """Window 1 / 2 overlap measured on film grain at full resolution: (units, dx, score).
+def _isotropic(img: np.ndarray, ratio: float = 0.1) -> bool:
+    """Whether a block has detail both along and across its rows, like grain or a picture.
 
-    Scans the last OVERLAP12_MAX units of window 1 (plus END_EXTENSION past its end) and
-    window 2's first rows, and looks for blocks of window 2 in window 1.
+    A straight edge across the film (clear film meeting the empty gate, a picture's end)
+    only varies down the rows: it matches any other such edge at any sideways shift, so
+    a block like that can't locate a window (seen in the simulator, correlation 0.93).
+    Real: grain blocks 1.0-1.3 (across / down), grain with a picture edge 0.25, a straight
+    edge 0.01.
+    """
+    d = _detail(img)
+    across = float((np.diff(d, axis=1) ** 2).mean())
+    down = float((np.diff(d, axis=0) ** 2).mean())
+    return across >= ratio * down and down >= ratio * across
+
+
+def measure_overlap(cs: Coolscan, s0: ScanSettings, read_scan, k: int = 2) -> tuple[int, int, float]:
+    """How far window k's start lies before window k-1's end, measured on film grain at full
+    resolution: (units, dx, score). Negative units: window k starts after that end.
+
+    Scans the last OVERLAP12_MAX units of window k-1 (plus LAST_WINDOW_LIMIT past its end,
+    which it still captures) and window k's first rows, and looks for blocks of window k
+    in window k-1.
     """
     i = cs.info
     H = i.boundaryy
-    full = replace(s0, preview=False, resolution=i.resx_max, depth=i.maxbits, frame=1,
-                   ymin=H - OVERLAP12_MAX, ymax=H - 1 + END_EXTENSION, autofocus=False)
-    g2 = cs.geometry(replace(full, frame=2, ymin=None, ymax=None))
+    ext = LAST_WINDOW_LIMIT
+    full = replace(s0, preview=False, resolution=i.resx_max, depth=i.maxbits, frame=k - 1,
+                   ymin=H - OVERLAP12_MAX, ymax=H - 1 + ext, autofocus=False)
+    g2 = cs.geometry(replace(full, frame=k, ymin=None, ymax=None))
     cs.autofocus(g2.focusx, g2.focusy)
     full.focus = cs.focus
     a, g = read_scan(cs, full)
-    b, _ = read_scan(cs, replace(full, frame=2, ymin=0, ymax=3 * FINE_BLOCK * g.pitchy - 1))
+    b, _ = read_scan(cs, replace(full, frame=k, ymin=0, ymax=3 * FINE_BLOCK * g.pitchy - 1))
     W = a.shape[1]
     c0 = max(0, (W - FINE_COLUMNS) // 2)
     a, b = a[:, c0:c0 + FINE_COLUMNS], b[:, c0:c0 + FINE_COLUMNS]
@@ -308,10 +351,10 @@ def measure_overlap12(cs: Coolscan, s0: ScanSettings, read_scan) -> tuple[int, i
     for s in range(0, b.shape[0] - FINE_BLOCK + 1, FINE_BLOCK):
         lo, hi = FINE_BLOCK, n  # block rows (in a) from its start back from the end
         o, dx, score = register(a, b[s:s + FINE_BLOCK], (lo + hi) // 2 + 1, (hi - lo) // 2, xs)
-        # block row 0 is window 1 row (H + END_EXTENSION) - o*pitch, = window 2 row s
-        units = H + END_EXTENSION - o * g.pitchy - s * g.pitchy
-        units = H - units  # window 2 row 0 lies `units` before window 1's end
-        if score > best[2]:
+        # block row 0 is window k-1 row (H + ext) - o*pitch, = window k row s
+        units = H + ext - o * g.pitchy - s * g.pitchy
+        units = H - units  # window k row 0 lies `units` before window k-1's end
+        if abs(dx) < xs and _isotropic(b[s:s + FINE_BLOCK]) and score > best[2]:
             best = (units, dx, score)
     return best
 
@@ -377,8 +420,8 @@ def plan(lay: Layout, pic: Picture, margin: int, register_rows: int, pitch: int 
         parts[-1].open_end = pic.end >= end - 2 * pitch_s
         return parts
     tail = parts[-1]
-    if (lay.last_window and len(parts) > 1 and tail.window == lay.last_window and tail.window > 2
-            and tail.ymax - tail.ymin < LAST_TAIL_MAX and parts[-2].ymax >= lay.window_height - 1):
+    if (len(parts) > 1 and tail.window in lay.unlocated
+            and parts[-2].ymax >= lay.window_height - 1):
         prev = parts[-2]
         prev.ymax = lay.window_height - 1 + LAST_WINDOW_LIMIT
         prev_end = lay.window_start(prev.window) + prev.ymax + 1
@@ -618,7 +661,7 @@ def survey(cs: Coolscan, base: ScanSettings, read_scan, dpi: int | None = None) 
     o12, score = survey_overlap(images, pitch, i.unit_mm)
     known = True
     if len(images) >= 2 and score < OVERLAP_MIN_SCORE:
-        units, dx, fine = measure_overlap12(cs, s0, read_scan)
+        units, dx, fine = measure_overlap(cs, s0, read_scan, 2)
         if fine >= FINE_MIN_SCORE:
             o12 = units
             log.info("window 1 overlaps window 2 by %d units (%.2f mm; measured on film grain at full "
@@ -629,6 +672,30 @@ def survey(cs: Coolscan, base: ScanSettings, read_scan, dpi: int | None = None) 
             # only matters for a picture spanning windows 1 and 2: analyse() warns about those
             log.info("the overlap of windows 1 and 2 couldn't be measured (survey %.3f, film grain %.3f: "
                      "probably clear film there); assuming they meet end to end", score, fine)
-    lay = analyse(images, i.boundaryy, pitch, i.unit_mm, overlap12=o12, overlap12_known=known)
+    H = i.boundaryy
+    starts, unlocated = {}, set()
+    for k in LOCATE_WINDOWS:
+        if len(images) < k:
+            continue
+        prev = Layout(windows=[], window_height=H, overlap12=o12, starts=starts).window_start(k - 1)
+        o, sc = find_overlap(images[k - 2], images[k - 1], int(MIN_OVERLAP_MM / (pitch * i.unit_mm)),
+                             images[k - 2].shape[0] // 2)
+        if sc >= OVERLAP_MIN_SCORE:
+            starts[k] = prev + H - o * pitch
+            log.info("window %d starts %d units before window %d's end (survey, correlation %.3f)",
+                     k, o * pitch, k - 1, sc)
+            continue
+        units, dx, fine = measure_overlap(cs, s0, read_scan, k)
+        if fine >= FINE_MIN_SCORE:
+            starts[k] = prev + H - units
+            log.info("window %d starts %d units before window %d's end (film grain at full resolution, "
+                     "sideways %+d px, correlation %.3f)", k, units, k - 1, dx, fine)
+        else:
+            unlocated.add(k)
+            log.info("window %d couldn't be located against window %d (survey %.3f, film grain %.3f)",
+                     k, k - 1, sc, fine)
+    lay = analyse(images, H, pitch, i.unit_mm, overlap12=o12, overlap12_known=known, starts=starts,
+                  unlocated=unlocated)
     lay.last_window = last
+    lay.gate_level = level
     return lay
