@@ -162,7 +162,7 @@ def _plateaus(p10: np.ndarray, flat: np.ndarray) -> list[np.ndarray]:
     return out
 
 
-def clear_film_rows(a: np.ndarray) -> np.ndarray:
+def clear_film_rows(a: np.ndarray, full: float = 65535.0) -> np.ndarray:
     """Rows of clear film right across: the bright plateau (B&W gaps, leader), not gate.
 
     Real B&W strip pictures (2026-12-12): clear margins are plateaus of steady brightness,
@@ -177,6 +177,12 @@ def clear_film_rows(a: np.ndarray) -> np.ndarray:
     if not plats:
         return np.array([], int)
     levels = np.array([np.median(p10[r]) for r in plats])
+    # A plateau at the clipping limit is gate: exposed for the film, the gate clips, and
+    # then it is only ~1.4x the clear film instead of ~2x (real 2026-12-12)
+    ok = levels < 0.97 * full
+    if not ok.any():
+        return np.array([], int)
+    plats, levels = [r for r, k in zip(plats, ok) if k], levels[ok]
     top = levels.max()
     bright = levels >= 0.4 * top  # flat dense picture areas are far darker
     # gate: a bright plateau at least GATE_FRAC^2 above another bright one
@@ -216,7 +222,8 @@ def film_type(rgb: np.ndarray) -> tuple[str, str]:
     # band of sunset sky on a slide has a brighter sun). Gate rows are left out.
     c = a[:, W // 10:W - W // 10].sum(axis=2)
     p10, p90 = np.percentile(c, 10, axis=1), np.percentile(c, 90, axis=1)
-    gate = p90 >= GATE_FRAC * base.sum()  # gate in any part of the row (the strip's end isn't straight)
+    # gate in any part of the row (the strip's end isn't straight); gate that clipped counts too
+    gate = p90 >= min(GATE_FRAC * base.sum(), 0.97 * 3 * 65535.0)
     pic = win.copy()
     pic[rows] = False
     pic[gate] = False

@@ -481,10 +481,7 @@ def cmd_process(args) -> int:
             print(f"Error: image {rgb.shape[1]}x{rgb.shape[0]} and infrared {ir.shape[1]}x{ir.shape[0]} differ in size.",
                   file=sys.stderr)
             return 2
-    elif args.dust:
-        print(f"Error: infrared file {ir_path} not found (scan with --infrared, pass --ir, or use --no-dust).",
-              file=sys.stderr)
-        return 2
+    ir_missing = ir is None and args.dust
     out = args.out or f"{base}_final{ext or '.tif'}"
     dpi = None
     with tifffile.TiffFile(args.input) as tf:
@@ -503,6 +500,10 @@ def cmd_process(args) -> int:
         negative = False  # inverted by the scanner (older versions): refused below with --color
     # ("positive" in descriptions from before 2026-12-12 only meant "not --negative")
     negative = resolve_film(negative, rgb, desc)
+    if ir_missing and negative != "bw":  # (black-and-white film doesn't use infrared)
+        print(f"Error: infrared file {ir_path} not found (scan with --infrared, pass --ir, or use --no-dust).",
+              file=sys.stderr)
+        return 2
     if (args.color or negative) and "; negative;" in desc:
         print("Error: this scan was inverted by the scanner (older versions of this app); it can't be "
               "converted again (use --no-color).", file=sys.stderr)

@@ -176,3 +176,20 @@ def test_bw_with_slanted_strip_end_and_ramps():
     rows = clear_film_rows(neg.astype(float))
     assert len(rows) >= 20 and rows.min() >= h - 32
     assert film_type(neg)[0] == "bw"
+
+
+def test_bw_with_clipped_gate_and_no_ir(tmp_path):
+    """Real (2026-12-12): exposed for the film, the gate at the strip's end clipped, so it
+    was only ~1.4x the clear film and was taken for the film base. And process wanted an
+    infrared file, which black-and-white film doesn't use."""
+    from coolscan.negative import film_base, film_type
+    neg = bw_negative(clear_rows=30).astype(float)
+    neg[:40] = 65535                       # clipped gate
+    neg = neg.astype(np.uint16)
+    assert film_type(neg)[0] == "bw"
+    base, n = film_base(neg, orange=False)
+    assert n >= 20 and base.max() < 60000
+    raw = tmp_path / "bwclip.tif"
+    tifffile.imwrite(str(raw), neg, photometric="rgb")
+    assert cli.main(["process", str(raw)]) == 0      # no _ir.tif, dust on by default
+    assert (tmp_path / "bwclip_final.tif").exists()
