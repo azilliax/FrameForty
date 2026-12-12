@@ -258,3 +258,55 @@ def test_picture_cut_by_the_strip_end_is_flagged():
     parts = plan(lay, lay.pictures[-1], margin=57, register_rows=345)
     assert [p.window for p in parts] == [4] and parts[-1].open_end
     cs.close()
+
+
+def test_metering_ignores_the_margin_over_empty_gate():
+    """Real (2026-12-12, flipped strip): picture 1 began 1.4 mm into window 1, so its 0.5 mm
+    margin reached the empty gate before the strip and metering exposed for the gate:
+    3x too dark. Metering now uses the picture's own rows."""
+    from coolscan.metering import meter_exposure
+    from coolscan.strip import metering_rows
+    m = StripModel(lead_gate=150, lead_clear=10)
+    sim, cs, _ = make(m)
+    s = base_settings(cs)
+    lay = survey(cs, s, read_scan)
+    exps = []
+    for pic in lay.pictures[:2]:
+        parts = plan(lay, pic, margin=57, register_rows=114)
+        main = max(parts, key=lambda p: p.ymax - p.ymin)
+        m0, m1 = metering_rows(lay, pic, main)
+        assert lay.window_start(main.window) + m0 >= pic.start
+        exps.append(meter_exposure(cs, replace(s, frame=main.window, ymin=m0, ymax=m1))[1])
+    assert abs(exps[0] / exps[1] - 1) < 0.05
+    cs.close()
+
+
+@pytest.mark.parametrize("overlap", [46, 20])
+def test_small_window12_overlap_is_measured_on_grain(overlap):
+    """Real (2026-12-12, flipped strip): windows 1 and 2 overlapped by only 0.4 mm, below
+    the survey's search range, over flat sky, so they were joined end to end. Full
+    resolution finds window 2's first rows in window 1 (real: correlation 0.973)."""
+    sim, cs, m = make(StripModel(overlap12=overlap))
+    lay = survey(cs, base_settings(cs), read_scan)
+    assert lay.overlap12_known
+    assert abs(lay.overlap12 - overlap) <= 2
+    cs.close()
+
+
+def test_long_clear_leader():
+    """A strip with a long clear leader: window 1 holds no picture and the window 1 / 2
+    overlap is clear film, so it can't be measured. No picture spans windows 1 and 2,
+    so that doesn't matter; the pictures are still found. The survey used to take the
+    clear leader (uniform, like empty gate) for the end of the strip and stop."""
+    m = StripModel(lead_clear=4600, n_pictures=3, last_picture=4060)
+    sim, cs, _ = make(m)
+    lay = survey(cs, base_settings(cs), read_scan)
+    assert len(lay.pictures) == 3
+    assert all(p.start >= lay.window_height - lay.overlap12 for p in lay.pictures)
+    # (a picture reaching window 5 is placed by prediction: slot 5's step is unknown)
+    w5 = lay.window_start(5)
+    for pic, (a, b) in zip(lay.pictures, m.picture_spans()):
+        if pic.end <= w5:
+            assert abs((pic.end - pic.start) - (b - a)) <= 40
+    assert lay.pictures[0].end <= w5
+    cs.close()

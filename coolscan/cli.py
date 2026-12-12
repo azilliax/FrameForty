@@ -275,7 +275,7 @@ def save_scan(img, g, info, s, args, out) -> None:
 def cmd_strip(args) -> int:
     from dataclasses import replace
 
-    from .strip import LAST_WINDOW_LIMIT, join, plan, survey
+    from .strip import LAST_WINDOW_LIMIT, join, metering_rows, plan, survey
 
     base, ext = _out_paths(args.out)
     ext = ext or ".tif"
@@ -298,8 +298,9 @@ def cmd_strip(args) -> int:
         t0 = time.monotonic()
         lay = survey(cs, s, read_scan, dpi=args.survey_dpi)
         u = i.unit_mm
+        o12 = f"{lay.overlap12 * u:.1f} mm" if lay.overlap12_known else "an unknown amount (assumed 0)"
         print(f"Survey: {len(lay.windows)} window(s) with film, {len(lay.pictures)} picture(s) "
-              f"({time.monotonic() - t0:.0f} s); window 1 overlaps window 2 by {lay.overlap12 * u:.1f} mm")
+              f"({time.monotonic() - t0:.0f} s); window 1 overlaps window 2 by {o12}")
         for pic in lay.pictures:
             spans = ", ".join(f"window {p.window}" for p in plan(lay, pic, 0, 0))
             print(f"  picture {pic.number}: {pic.start * u:6.1f}-{pic.end * u:6.1f} mm along the strip, "
@@ -326,7 +327,8 @@ def cmd_strip(args) -> int:
                             "margin, left out)", pic.number, parts[-1].window + 1, LAST_WINDOW_LIMIT * u,
                             parts[-1].window, parts[-1].cut_end * u)
             main = max(parts, key=lambda p: p.ymax - p.ymin)
-            ps = replace(s, frame=main.window, ymin=main.ymin, ymax=main.ymax, ae=False, aewb=False)
+            m0, m1 = metering_rows(lay, pic, main)  # the picture only: margins may hold empty gate
+            ps = replace(s, frame=main.window, ymin=m0, ymax=m1, ae=False, aewb=False)
             if args.autofocus:
                 g0 = cs.geometry(ps)
                 cs.autofocus(g0.focusx, g0.focusy)
