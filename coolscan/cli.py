@@ -94,6 +94,7 @@ def cmd_probe(args) -> int:
         print(f"Resolution Y  : optical {i.resy_optical}, {i.resy_min}-{i.resy_max} dpi")
         print(f"Scan area     : {i.boundaryx} x {i.boundaryy} px at {i.resx_max} dpi "
               f"({i.boundaryx * i.unit_mm:.1f} x {i.boundaryy * i.unit_mm:.1f} mm)")
+        print(f"Adapter       : {i.adapter_desc}" + (f" (firmware name {i.adapter!r})" if i.adapter else ""))
         print(f"Frames        : {i.n_frames} (adapter-dependent), frame offset {i.frame_offset}")
         print(f"Focus range   : {i.focus_min}-{i.focus_max}")
         film = cs.film_present()
@@ -123,7 +124,7 @@ def build_settings(args, preview: bool) -> ScanSettings:
         negative=args.negative,
         infrared=getattr(args, "infrared", False),
         samples_per_scan=getattr(args, "samples", 1),
-        frame=args.frame,
+        frame=args.frame or 1,
         subframe_mm=args.frame_shift,
         autofocus=bool(args.autofocus),
         focus=args.focus,
@@ -211,11 +212,30 @@ def cmd_preview(args) -> int:
     return 0
 
 
+# Defaults for the strip-only options, used when `scan` hands over to `strip`.
+STRIP_DEFAULTS = {"pictures": None, "survey_only": False, "survey_dpi": None, "margin": 0.5}
+
+
 def cmd_scan(args) -> int:
     with open_scanner(args) as cs:
-        s = build_settings(args, preview=False)
-        img, g = run_scan(cs, s, args)
-        info = cs.info
+        # With the SA-21 a single window cuts pictures in two (they straddle windows on
+        # the real scanner), so `scan` scans whole pictures unless a window was named.
+        if cs.info.is_strip_adapter and args.frame is None and not args.frame_shift:
+            if args.ae or args.aewb:
+                raise CoolscanError("--ae / --aewb aren't available for strips; drop them or name a "
+                                    "window with --frame N")
+            redirect = True
+        else:
+            redirect = False
+            s = build_settings(args, preview=False)
+            img, g = run_scan(cs, s, args)
+            info = cs.info
+    if redirect:
+        print("SA-21 strip adapter detected: scanning every picture on the strip "
+              "(as `coolscan strip`; use --frame N for one raw window).")
+        for k, v in STRIP_DEFAULTS.items():
+            setattr(args, k, v)
+        return cmd_strip(args)
     save_scan(img, g, info, s, args, args.out)
     return 0
 
@@ -259,6 +279,9 @@ def cmd_strip(args) -> int:
         wanted = {int(v) for v in args.pictures.split(",") if v.strip()}
     with open_scanner(args) as cs:
         i = cs.info
+        if i.adapter and not i.is_strip_adapter:
+            raise CoolscanError(f"strip mode needs the SA-21 strip film adapter, but the scanner reports: "
+                                f"{i.adapter_desc}. Use `coolscan scan` instead.")
         s = build_settings(args, preview=False)
         s.depth = 8 if args.depth == "8" else i.maxbits
         if s.negative:
@@ -310,7 +333,7 @@ def cmd_strip(args) -> int:
                             focus=focus, ae=False, aewb=False, exposure=1.0, exposure_rgb=exp)
                 img, g = read_scan(cs, q)
                 pieces.append((part, img))
-            img = join(pieces, g.pitchy)
+            img = join(pieces, g.pitchy, lay.window_height, g.pitchx)
             log_clipping(img, 65535 if g.bytes_per_pixel == 2 else 255)
             save_scan(img, g, i, s, args, f"{base}_{pic.number}{ext}")
     return 0
@@ -443,7 +466,9 @@ def make_parser() -> argparse.ArgumentParser:
         sp.add_argument("-o", "--out", required=True, help="output file")
         sp.add_argument("--dpi", type=int, default=default_dpi, help="resolution (rounded to an integer fraction of the maximum)")
         if frames:
-            sp.add_argument("--frame", type=int, default=1, help="frame number on a strip adapter (default 1)")
+            sp.add_argument("--frame", type=int, default=None,
+                            help="frame window on a strip adapter (default 1; with the SA-21, `scan` "
+                                 "without --frame scans whole pictures like `strip`)")
             sp.add_argument("--frame-shift", type=float, default=0.0, metavar="MM",
                             help="move the frame window along the strip by MM millimetres (positive = later on the strip)")
         else:

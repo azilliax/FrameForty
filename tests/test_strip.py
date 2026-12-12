@@ -59,17 +59,30 @@ def scan_picture(cs, s, lay, pic, dpi, m):
                     exposure=1.0, exposure_rgb=(1000.0, 1000.0, 1000.0))
         img, g = read_scan(cs, q)
         pieces.append((part, img))
-    kept = []
-    out = join(pieces, g.pitchy, kept)
+    info = {}
     H = SimulatedLS40.BOUNDARY_Y
-    pos = np.concatenate([m.window_start(part.window, H) + part.ymin + np.arange(o, img.shape[0]) * g.pitchy
-                          for (part, img), o in zip(pieces, kept)])
-    return out, pos, g
+    out = join(pieces, g.pitchy, H, g.pitchx, info=info)
+    pos = np.concatenate([m.window_start(part.window, H) + part.ymin + np.arange(a, b) * g.pitchy
+                          for (part, img), (a, b) in zip(pieces, info["rows"])])
+    W = pieces[0][1].shape[1]
+    lo, hi = info["cols"]
+    # Film position (fraction across) of every output column, per part: each part's
+    # columns come from its own window, which the simulator shifts sideways.
+    fxs = []
+    for j, ((part, img), (a, b)) in enumerate(zip(pieces, info["rows"])):
+        fx = (np.arange(lo, hi) - info["dx"][j] + 0.5) / W + m.x_offset(part.window) / m.width_units
+        fxs += [fx] * (b - a)
+        # the sideways correction is right to within half a pixel
+        true = (m.x_offset(part.window) - m.x_offset(pieces[0][0].window)) / g.pitchx
+        # (at 290 dpi the overlap is too few rows to register: the 0.6 px shift is left)
+        tol = 0.5 if g.pitchx <= 5 else 1.0
+        assert abs(info["dx"][j] - true) <= tol + 1e-9, f"part {j}: dx {info['dx'][j]}, true {true:.2f} px"
+    return out, (pos, fxs), g
 
 
-def check_rows_match_film(out, pos, m):
-    x = (np.arange(out.shape[1]) + 0.5) / out.shape[1]
-    expect = np.stack([m.values(p, x, 1) for p in pos])
+def check_rows_match_film(out, where, m):
+    pos, fxs = where
+    expect = np.stack([m.values(p, fx, 1) for p, fx in zip(pos, fxs)])
     got = out[..., 0].astype(np.float64)
     k = (got * expect).sum() / (expect * expect).sum()
     return np.abs(got - k * expect).max(axis=1) / got.max()
@@ -85,12 +98,16 @@ def test_joined_pictures_are_continuous_film(dpi):
     s = base_settings(cs)
     lay = survey(cs, s, read_scan)
     for pic in lay.pictures:
-        out, pos, g = scan_picture(cs, s, lay, pic, dpi, m)
+        out, where, g = scan_picture(cs, s, lay, pic, dpi, m)
+        pos = where[0]
         assert len(pos) == out.shape[0]
-        err = check_rows_match_film(out, pos, m)
+        err = check_rows_match_film(out, where, m)
         assert err.max() < 0.01, f"picture {pic.number}: rows {np.flatnonzero(err >= 0.01)[:10]} aren't the film"
         steps = np.diff(pos)
-        assert np.abs(steps - g.pitchy).max() <= g.pitchy / 2, f"picture {pic.number}: seam steps {sorted(set(steps))}"
+        # At 290 dpi the overlap is too few rows to register, so a window that starts up
+        # to 6 units late (real LS-40, 2026-12-11) leaves that much film out: under a row.
+        tol = g.pitchy / 2 if g.pitchy <= 5 else 7
+        assert np.abs(steps - g.pitchy).max() <= tol, f"picture {pic.number}: seam steps {sorted(set(steps))}"
         a, b = m.picture_spans()[pic.number - 1]
         assert pos[0] <= a and pos[-1] >= b - g.pitchy  # the whole picture is there
     cs.close()
@@ -103,16 +120,20 @@ def test_join_registers_when_survey_estimate_is_off():
     s = base_settings(cs)
     lay = survey(cs, s, read_scan)
     lay.overlap12 += 20  # pretend the survey was 2 rows (290 dpi) off
-    out, pos, g = scan_picture(cs, s, lay, lay.pictures[0], 580, m)
-    assert check_rows_match_film(out, pos, m).max() < 0.01
-    assert np.abs(np.diff(pos) - g.pitchy).max() <= g.pitchy / 2
+    out, where, g = scan_picture(cs, s, lay, lay.pictures[0], 580, m)
+    assert check_rows_match_film(out, where, m).max() < 0.01
+    assert np.abs(np.diff(where[0]) - g.pitchy).max() <= g.pitchy / 2
     cs.close()
 
 
 def test_end_extension_stays_inside_what_the_scanner_captures():
     """The extension past a window's end must stay inside the real film the scanner
-    captures there (~55-68 units on the real LS-40) or the overlap would be smear."""
-    assert END_EXTENSION + EXTENSION_TOLERANCE < StripModel().slot_extra
+    captures there (~55-68 units on the real LS-40) or the overlap would be smear.
+    (The scan reads only up to the extension; the tolerance is where the next window
+    may start, which the real scanner varies by -3..+6 units.)"""
+    assert END_EXTENSION < StripModel().slot_extra
+    # ... and leave enough overlap to register on wherever the next window starts
+    assert END_EXTENSION - EXTENSION_TOLERANCE >= 24
 
 
 def test_window_past_slot_end_repeats_last_line():

@@ -73,6 +73,21 @@ MODELS = {
     "LS-8000 ED": "LS8000",
 }
 
+# Adapter names from INQUIRY VPD page 0x01. Verified on a real LS-40 (2026-12-11):
+# "Mount" with the MA-20 slide mount adapter, "6Strip" with the SA-21 strip adapter
+# (empty or loaded). The other names come from the Nikon-Coolscan-RE firmware notes
+# and are untested; the descriptions of those are guesses.
+ADAPTERS = {
+    "Mount": "MA-20 slide mount adapter",
+    "6Strip": "SA-21 strip film adapter",
+    "Strip": "strip film adapter (untested)",
+    "240": "IA-20 APS adapter (untested)",
+    "Feeder": "slide feeder (untested)",
+    "36Strip": "roll film adapter (untested)",
+    "Test": "factory test adapter",
+}
+STRIP_ADAPTERS = {"6Strip"}
+
 KNOWN_SENSE = {
     (0x02, 0x04): "not ready / processing",
     (0x02, 0x3A): "no film / no adapter loaded",
@@ -133,7 +148,18 @@ class DeviceInfo:
     focus_max: int = 0
     n_frames: int = 1
     frame_offset: int = 0
+    adapter: str = ""   # firmware's adapter name (VPD page 0x01), "" if unknown
     raw_c1: bytes = b""
+
+    @property
+    def adapter_desc(self) -> str:
+        if not self.adapter:
+            return "none or unknown"
+        return ADAPTERS.get(self.adapter, f"unknown adapter {self.adapter!r}")
+
+    @property
+    def is_strip_adapter(self) -> bool:
+        return self.adapter in STRIP_ADAPTERS
 
     @property
     def unit_dpi(self) -> int:
@@ -381,6 +407,23 @@ class Coolscan:
         i.frame_offset = int(i.resy_max * 1.5 + 1)  # SANE: "works for LS-30, maybe not for others"
         return i
 
+    def read_adapter(self) -> str:
+        """The loaded adapter's name from VPD page 0x01, e.g. "Mount" or "6Strip".
+
+        Page layout on a real LS-40 (2026-12-11): 06 01 00 <n> <len> <name> 00, where
+        <len> counts the name and its NUL. Returns "" if the page can't be read.
+        """
+        try:
+            r = self.page_inquiry(0x01)
+        except CoolscanError as e:
+            log.info("adapter: page 0x01 unreadable (%s)", e)
+            self.info.adapter = ""
+            return ""
+        name = r[5:5 + r[4]] if len(r) > 5 else b""
+        self.info.adapter = name.split(b"\0", 1)[0].decode("ascii", "replace").strip()
+        log.info("Adapter: %s (%r)", self.info.adapter_desc, self.info.adapter)
+        return self.info.adapter
+
     def mode_select(self) -> None:
         self.scanner_ready(Status.NO_DOCS)
         data = b("00 00 00 08 00 00 00 00 00 00 00 01 03 06 00 00") + be16(self.info.unit_dpi) + b("00 00")
@@ -400,6 +443,7 @@ class Coolscan:
         if self.info.model == "unknown":
             raise CoolscanError(f"unsupported scanner product string {self.info.product!r}")
         self.full_inquiry()
+        self.read_adapter()
         self.mode_select()
         self.reserve_unit()
         return self.info
@@ -413,6 +457,14 @@ class Coolscan:
         except Exception as e:  # best effort
             log.warning("error while releasing scanner: %s", e)
         self.t.close()
+
+    def no_film_message(self) -> str:
+        if self.info.is_strip_adapter:
+            # Real SA-21 (2026-12-11): it ejected a loaded strip by itself after at most
+            # ~11 minutes idle, leaving 02-3A-00-01 like an ordinary eject.
+            return ("no film in the SA-21 strip adapter. It ejects the strip by itself after some "
+                    "minutes idle: push the strip back in and wait for the light to stop blinking")
+        return "no film or adapter in the scanner"
 
     def film_present(self) -> bool:
         self.scanner_ready(Status.NO_DOCS)
@@ -578,7 +630,7 @@ class Coolscan:
     def _scan(self, g: Geometry, s: ScanSettings, kind: ScanType) -> None:
         self.scanner_ready(Status.NO_DOCS)
         if self.status & Status.NO_DOCS:
-            raise NoFilmError("no film or adapter in the scanner", self.sense)
+            raise NoFilmError(self.no_film_message(), self.sense)
         self.set_boundary(s)
         try:
             self.set_focus(self.focus)
@@ -616,7 +668,7 @@ class Coolscan:
         """Equivalent of sane_start(): focus/AE as requested, then start the scan."""
         self.scanner_ready(Status.NO_DOCS)
         if self.status & Status.NO_DOCS:
-            raise NoFilmError("no film or adapter in the scanner", self.sense)
+            raise NoFilmError(self.no_film_message(), self.sense)
         if s.autofocus:
             g0 = self.geometry(s)
             self.autofocus(g0.focusx, g0.focusy)

@@ -14,12 +14,20 @@ with the pictures (real hardware, 2026-12-09/10, 4-frame negative strip):
   identical SET WINDOW data (negative bit set) it inverted window 1 but not
   windows 2-5 (2026-12-10). So strip scans are always uninverted (raw film).
 
-* but a window does capture ~55-68 units past its nominal end before smearing.
+* but a window does capture ~55-68 units past its nominal end before smearing;
+* those extra rows darken progressively (2900 dpi, 2026-12-11: 4% at +8 units,
+  13% at +32, 31% at +48 in one window), while inside their nominal areas
+  neighbouring windows agree within 1%;
+* the step from one window to the next varies (-3 and +6 units on 2026-12-11)
+  and the strip moves sideways between windows (-6, -1, -7 px at 2900 dpi).
 
 So a picture is scanned as one part per window it touches, all with the same
 exposure and focus. A part that runs to its window's end is extended by
-END_EXTENSION units, so every pair of parts overlaps a little, and the parts
-are joined by correlation on that overlap.
+END_EXTENSION units, so every pair of parts overlaps, and the parts are
+registered on that overlap in both directions. The output takes each window's
+rows only up to its nominal end where the next window covers the film; the
+darkened extra rows are used for registration only (and, where film is skipped
+between windows, to fill that gap after matching their brightness).
 
 Positions are in scanner units (1/2900 inch on the LS-40) along the strip, with
 0 at the start of window 1.
@@ -52,8 +60,11 @@ OVERLAP_MIN_SCORE = 0.95
 # smears (real LS-40, 2026-12-09/10), and ~4 units are skipped between windows
 # 2, 3, ... So a part that runs to its window's end is extended by this much, and
 # the join with the next window is registered on the overlap instead of guessed.
-END_EXTENSION = 32
-EXTENSION_TOLERANCE = 10  # units: uncertainty of the join after an extended part
+END_EXTENSION = 48
+EXTENSION_TOLERANCE = 16  # units: uncertainty of the join after an extended part
+SIDEWAYS_TOLERANCE = 24   # units: how far the strip may move sideways between windows
+JOIN_MIN_SCORE = 0.3      # band-passed correlation: real joins 0.90-0.97 at 2900 dpi, no match < 0.1;
+                          # lower resolutions score less (sideways shifts of a fraction of a pixel)
 
 
 @dataclass
@@ -239,52 +250,143 @@ def plan(lay: Layout, pic: Picture, margin: int, register_rows: int, pitch: int 
     return parts
 
 
-def join(pieces: list[tuple[Part, np.ndarray]], pitch: int, kept: list[int] | None = None) -> np.ndarray:
+def _detail(img: np.ndarray) -> np.ndarray:
+    """Band-passed log brightness: fine detail (grain, edges) for registration.
+
+    Log makes it independent of gain, and subtracting a local mean removes the
+    brightness gradient of the darkened rows past a window's end.
+    """
+    full = _full(img)
+    g = np.log(img[..., :3].astype(np.float64).mean(axis=2) + full / 1000.0)
+    return _box(g, 1) - _box(g, 8)
+
+
+def _box(z: np.ndarray, k: int) -> np.ndarray:
+    c = np.cumsum(np.cumsum(np.pad(z, ((k + 1, k), (k + 1, k)), mode="edge"), axis=0), axis=1)
+    return (c[2 * k + 1:, 2 * k + 1:] - c[:-2 * k - 1, 2 * k + 1:] - c[2 * k + 1:, :-2 * k - 1]
+            + c[:-2 * k - 1, :-2 * k - 1]) / (2 * k + 1) ** 2
+
+
+def register(prev: np.ndarray, new: np.ndarray, pred: int, search: int, xsearch: int) -> tuple[int, int, float]:
+    """Find how the start of `new` lies on the end of `prev`.
+
+    Returns (overlap rows, dx, score): `new` row 0 is `prev` row len(prev) - overlap,
+    and `new` column c shows the film of `prev` column c + dx. A fixed-size block from
+    the start of `new` is slid along `prev` (correlating overlaps of different lengths
+    would favour short ones). Score is -1 if the overlap is too small to try.
+    """
+    block = min(pred - search, new.shape[0])
+    if block < 3:
+        return pred, 0, -1.0
+    a, b = _detail(prev), _detail(new[:block])
+    W = new.shape[1]
+    m = xsearch + max(4, W // 10)  # ignore the film edges and keep every shift inside the image
+    ref = b[:, m:W - m]
+    ref = ref - ref.mean()
+    rn = np.sqrt((ref * ref).sum())
+    best = (pred, 0, -1.0)
+    for cand in range(max(block, pred - search), min(pred + search, prev.shape[0]) + 1):
+        t = prev.shape[0] - cand
+        rows = a[t:t + block]
+        for dx in range(-xsearch, xsearch + 1):
+            win = rows[:, m + dx:W - m + dx]
+            win = win - win.mean()
+            d = np.sqrt((win * win).sum()) * rn
+            score = float((win * ref).sum() / d) if d > 0 else 0.0
+            if score > best[2]:
+                best = (cand, dx, score)
+    return best
+
+
+def join(pieces: list[tuple[Part, np.ndarray]], pitch: int, window_height: int, pitch_x: int | None = None,
+         info: dict | None = None) -> np.ndarray:
     """Join scanned parts (rows at `pitch` units) into one picture.
 
-    Where a part overlaps the previous one, a fixed-size block from the start of
-    the new part is slid along the end of the picture so far (within the part's
-    tolerance) and the best normalised correlation sets the overlap; the
-    overlapping rows of the new part are dropped. A fixed block keeps the scores
-    comparable (correlating overlaps of different lengths favours short ones).
-    `kept`, if given, gets the index of the first row used from each part.
+    Where a part overlaps the previous one, it is registered on that overlap (rows
+    and sideways shift, within the part's tolerance) and replaces the overlapping
+    rows of the previous part, so no row past a window's nominal end is kept where
+    the next window has the film. If the next window starts after the previous
+    one's end (film skipped), the previous part's extra rows fill the gap, scaled
+    to the next window's brightness. The result is cropped to the columns every
+    part covers.
+
+    `info`, if given, gets "rows": the (first, stop) rows used from each part,
+    "dx": each part's column offset against the first part (part column c shows
+    the film of first-part column c + dx), and "cols": the (lo, hi) first-part
+    columns kept.
     """
-    out = pieces[0][1]
-    if kept is not None:
-        kept.append(0)
-    end = pieces[0][0].start + out.shape[0] * pitch  # strip position after the last joined row
-    for part, img in pieces[1:]:
-        o = 0
+    pitch_x = pitch_x or pitch
+    imgs = [img for _, img in pieces]
+    used = [[0, img.shape[0]] for img in imgs]
+    offs = [0]
+    gains: list[tuple] = []  # (part, first gap row, per-channel loss rate, part ymin)
+    end = pieces[0][0].start + imgs[0].shape[0] * pitch  # strip position after the previous part's last row
+    for j in range(1, len(pieces)):
+        part, img = pieces[j]
+        prev_part, prev = pieces[j - 1]
+        o, dx = 0, 0
         if part.register:
             pred = int(round((end - part.start) / pitch))  # predicted overlap in rows
             search = -(-part.tolerance // pitch) + 1
-            block = min(pred - search, img.shape[0])
-            o = pred
-            if block >= 3:
-                ref = _gray(gamma_8bit(out[..., :3], _full(out)))
-                new = _gray(gamma_8bit(img[:block, :, :3], _full(img)))
-                best = (pred, -1.0)
-                for cand in range(pred - search, min(pred + search, out.shape[0]) + 1):
-                    t = out.shape[0] - cand
-                    s = _ncc(ref[t:t + block], new)
-                    if s > best[1]:
-                        best = (cand, s)
-                if best[1] < 0.8:
-                    log.warning("join at window %d: weak match (correlation %.3f); using the predicted overlap",
-                                part.window, best[1])
-                else:
-                    o = best[0]
-                    log.info("join at window %d: overlap %d rows (predicted %d, correlation %.3f)",
-                             part.window, o, pred, best[1])
-            else:
+            xsearch = -(-SIDEWAYS_TOLERANCE // pitch_x) + 1
+            o, dx, score = register(prev, img, pred, search, xsearch)
+            if score < 0:
                 log.info("join at window %d: overlap too small to register at this resolution; "
                          "using the predicted %d rows", part.window, pred)
-            o = max(0, min(o, img.shape[0]))
-        out = np.concatenate([out, img[o:]], axis=0)
-        if kept is not None:
-            kept.append(o)
+            elif score < JOIN_MIN_SCORE:
+                log.warning("join at window %d: weak match (correlation %.3f); using the predicted overlap",
+                            part.window, score)
+                o, dx = pred, 0
+            else:
+                log.info("join at window %d: overlap %d rows (predicted %d), sideways %+d px, correlation %.3f",
+                         part.window, o, pred, dx, score)
+            o = max(0, min(o, img.shape[0], used[j - 1][1] - used[j - 1][0]))
+        # The new part replaces the overlap; rows of the previous part past its window's
+        # nominal end that the new part doesn't cover are a gap fill: match their brightness.
+        stop = prev.shape[0] - o
+        nominal = max(0, -(-(window_height - prev_part.ymin) // pitch))  # rows inside the window
+        if stop > nominal and o > 0:
+            # Light lost past the end grows with the distance d (units): f(d) = 1 - rate * d
+            # (real: ~0.004-0.005 per unit up to +32). Estimate the rate per channel from
+            # the first overlap rows, where both windows show the same film.
+            W = img.shape[1]
+            m = abs(dx) + max(4, W // 10)
+            rates = []
+            for i in range(min(8, o)):
+                d = prev_part.ymin + (stop + i) * pitch - window_height + 1
+                if d <= 0:
+                    continue
+                a = np.median(prev[stop + i, m + dx:W - m + dx].astype(np.float64), axis=0)
+                b = np.median(img[i, m:W - m].astype(np.float64), axis=0)
+                rates.append((1.0 - a / np.maximum(b, 1e-6)) / d)
+            rate = np.median(np.array(rates), axis=0) if rates else np.zeros(img.shape[2])
+            gains.append((j - 1, nominal, rate, prev_part.ymin))
+            log.info("join at window %d: %d row(s) of film skipped between windows; filled from window %d "
+                     "(light loss past its end %s per unit)", part.window, stop - nominal, prev_part.window,
+                     "/".join(f"{v:.4f}" for v in np.atleast_1d(rate)))
+        used[j - 1][1] = stop
+        offs.append(offs[-1] + dx)
         end = part.start + img.shape[0] * pitch
-    return out
+    W = imgs[0].shape[1]
+    lo, hi = max(0, max(offs)), W + min(0, min(offs))
+    out = []
+    for j, img in enumerate(imgs):
+        a, b = used[j]
+        seg = img[a:b, lo - offs[j]:hi - offs[j]]
+        for (pj, first, rate, ymin) in gains:
+            if pj == j and b > first:
+                r0 = max(first, a)
+                d = ymin + np.arange(r0, b) * pitch - window_height + 1
+                gain = 1.0 / np.clip(1.0 - np.outer(d, rate), 0.2, None)
+                seg = seg.copy()
+                fix = seg[r0 - a:].astype(np.float64) * gain[:, None, :]
+                seg[r0 - a:] = np.clip(np.round(fix), 0, _full(img)).astype(seg.dtype)
+        out.append(seg)
+    if info is not None:
+        info["rows"] = [tuple(u) for u in used]
+        info["dx"] = offs
+        info["cols"] = (lo, hi)
+    return np.concatenate(out, axis=0)
 
 
 def _full(img: np.ndarray) -> int:
