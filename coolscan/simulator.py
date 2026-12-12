@@ -91,7 +91,7 @@ class SimulatedLS40(Transport):
 
     def __init__(self, film: bool = True, n_frames: int = 1, busy_polls: int = 2, brightness: float = 1.0,
                  channel_gain: tuple[float, float, float] = (1.0, 1.0, 1.0), film_frames: int | None = None,
-                 past_end: str = "nofilm", strip: StripModel | None = None):
+                 past_end: str = "nofilm", strip: StripModel | None = None, burst: int | None = None):
         self.brightness = brightness  # >1 makes the default exposure clip, like a real bright slide
         self.channel_gain = channel_gain  # per-channel transmission, e.g. a faded slide with a weak blue
         self.film_frames = film_frames    # strip adapter: frames that have film (None = all)
@@ -102,6 +102,10 @@ class SimulatedLS40(Transport):
             raise ValueError("past_end must be 'nofilm' or 'black'")
         self.past_end = past_end
         self.strip = strip  # physical strip model (SA-21); overrides film_frames
+        # Image data comes in DMA bursts of up to 4094 bytes on the real firmware
+        # (Nikon-Coolscan-RE); with `burst` set, one USB read returns at most that much.
+        self.burst = burst
+        self.reads = 0  # image READ commands, for tests
         self._tur_queue: list[tuple[int, int, int, int]] = []
         self._scan_failed = False
         self.film = film
@@ -168,11 +172,19 @@ class SimulatedLS40(Transport):
                 self.state = "status"
             return bytes([p])
         if self.state == "data_in":
-            want = self._in_len(self.cdb)
-            if size != want:
-                raise SimulatorError(f"opcode 0x{self.cdb[0]:02x}: host asked {size} bytes, expected {want}")
-            self.state = "status"
-            out, self.pending_in = self.pending_in, b""
+            want = len(self.pending_in)
+            if self.cdb[0] == 0x28:
+                # Image data may be read in several pieces, never more than is left.
+                if not 0 < size <= want:
+                    raise SimulatorError(f"READ: host asked {size} bytes, {want} left")
+                n = min(size, self.burst or size)
+            else:
+                if size != want:
+                    raise SimulatorError(f"opcode 0x{self.cdb[0]:02x}: host asked {size} bytes, expected {want}")
+                n = size
+            out, self.pending_in = self.pending_in[:n], self.pending_in[n:]
+            if not self.pending_in:
+                self.state = "status"
             return out
         if self.state == "status":
             if size != 8:
@@ -346,7 +358,8 @@ class SimulatedLS40(Transport):
                 return b""
             if self.scan is None:
                 raise SimulatorError("READ without an active scan")
-            return self._make_line(self._len24(cdb))
+            self.reads += 1
+            return self._make_lines(self._len24(cdb))
         if op == 0xC0:
             self.scan = None
             return b""
@@ -368,7 +381,19 @@ class SimulatedLS40(Transport):
         r[82] = self.MAXBITS
         return bytes(r)
 
-    def _make_line(self, nbytes: int) -> bytes:
+    def _make_lines(self, nbytes: int) -> bytes:
+        """One READ: any whole number of lines, but not past the end of the image."""
+        s = self.scan
+        first = self._make_line()
+        if nbytes % len(first):
+            raise SimulatorError(f"READ asked for {nbytes} bytes, not a whole number of {len(first)}-byte lines")
+        count = nbytes // len(first)
+        if s["line"] - 1 + count > s["height"]:
+            raise SimulatorError(f"READ of {count} lines from line {s['line'] - 1} runs past the "
+                                 f"image height {s['height']}")
+        return first + b"".join(self._make_line() for _ in range(count - 1))
+
+    def _make_line(self) -> bytes:
         s = self.scan
         W, depth, samples = s["width"], s["depth"], s["samples"]
         y = s["line"]
@@ -409,6 +434,4 @@ class SimulatedLS40(Transport):
                     out += bytes(odd) + p.astype(np.uint8).tobytes()
                 else:
                     out += p.astype(">u2").tobytes()
-        if len(out) != nbytes:
-            raise SimulatorError(f"READ asked for {nbytes} bytes, a line is {len(out)}")
         return bytes(out)

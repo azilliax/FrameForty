@@ -54,6 +54,8 @@ def open_scanner(args):
         transport = UsbTransport(trace=bool(args.trace) or args.verbose)
         poll = 1.0
     cs = Coolscan(transport, poll_s=poll)
+    if getattr(args, "read_kb", None) is not None:
+        cs.read_chunk_bytes = args.read_kb * 1024
     try:
         cs.open()
         yield cs
@@ -174,8 +176,7 @@ def read_scan(cs: Coolscan, s: ScanSettings):
     t0 = time.monotonic()
     last = 0.0
     try:
-        for y in range(g.height):
-            raw = cs.read_line(g, s)
+        for y, raw in enumerate(cs.iter_lines(g, s)):
             img[y] = decode_line(raw, g, s.samples_per_scan)
             now = time.monotonic()
             if now - last > 1.0 or y == g.height - 1:
@@ -189,7 +190,7 @@ def read_scan(cs: Coolscan, s: ScanSettings):
         cs.cancel()
         raise
     cs.finish()
-    log.info("Scan finished in %.1f s", time.monotonic() - t0)
+    log.info("Scan finished in %.1f s (%d line(s) per READ)", time.monotonic() - t0, cs.lines_per_read(g, s))
     return img, g
 
 
@@ -420,6 +421,8 @@ def make_parser() -> argparse.ArgumentParser:
     common = argparse.ArgumentParser(add_help=False)
     common.add_argument("--trace", metavar="FILE", help="write a full USB/protocol trace to FILE")
     common.add_argument("-v", "--verbose", action="store_true", help="show debug output")
+    common.add_argument("--read-kb", type=int, metavar="KB",
+                        help="image data asked for per READ, in KiB (default 256; 0 = one line per READ, the old way)")
     common.add_argument("--simulate", action="store_true", help="use the built-in simulated LS-40 (no hardware)")
     common.add_argument("--sim-no-film", action="store_true", help=argparse.SUPPRESS)
     common.add_argument("--sim-frames", type=int, default=1, help=argparse.SUPPRESS)
