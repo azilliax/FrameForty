@@ -58,6 +58,11 @@ def open_scanner(args):
         cs.read_chunk_bytes = args.read_kb * 1024
     try:
         cs.open()
+        if getattr(args, "frame_offset", None):
+            # Experimental (2026-12-11): the SA-21's slots look like 4332 units, not
+            # SANE's 4351; this lets the hardware test measure the windows with it.
+            log.info("frame offset %d (instead of %d)", args.frame_offset, cs.info.frame_offset)
+            cs.info.frame_offset = args.frame_offset
         yield cs
     finally:
         cs.close()
@@ -447,6 +452,9 @@ def make_parser() -> argparse.ArgumentParser:
     common.add_argument("--read-kb", type=int, metavar="KB",
                         help="image data asked for per READ, in KiB (default 256; 0 = one line per READ, the old way)")
     common.add_argument("--simulate", action="store_true", help="use the built-in simulated LS-40 (no hardware)")
+    common.add_argument("--frame-offset", type=int, metavar="UNITS",
+                        help="experimental: spacing of strip frame windows in scanner units "
+                             "(default from SANE: 4351 on the LS-40; the SA-21's slots look like 4332)")
     common.add_argument("--sim-no-film", action="store_true", help=argparse.SUPPRESS)
     common.add_argument("--sim-frames", type=int, default=1, help=argparse.SUPPRESS)
     common.add_argument("--sim-brightness", type=float, default=1.6, help=argparse.SUPPRESS)

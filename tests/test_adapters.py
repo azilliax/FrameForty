@@ -89,3 +89,8 @@ def test_no_film_in_strip_adapter_explains_auto_eject(tmp_path, capsys, caplog):
     _, cs = make(film=False)
     with pytest.raises(NoFilmError, match="no film or adapter"):
         cs.start(ScanSettings())
+
+
+def test_frame_offset_option(capsys):
+    assert main(["probe", "--simulate", "--sim-strip", "--frame-offset", "4332"]) == 0
+    assert "frame offset 4332" in capsys.readouterr().out
