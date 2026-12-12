@@ -1,0 +1,46 @@
+// SPDX-License-Identifier: GPL-2.0-only
+// Shared basics: logging, errors, byte helpers.
+#pragma once
+
+#include <cstdarg>
+#include <cstdint>
+#include <functional>
+#include <stdexcept>
+#include <string>
+#include <vector>
+
+namespace cs {
+
+using Bytes = std::vector<uint8_t>;
+
+enum class Level { Debug = 0, Info = 1, Warning = 2, Error = 3 };
+
+// Where log messages go. The CLI prints them; the app shows them in its log view.
+using LogSink = std::function<void(Level, const std::string&)>;
+void set_log_sink(LogSink sink);
+void set_log_level(Level min);  // messages below this are dropped (default Info)
+bool log_enabled(Level lvl);
+void logf(Level lvl, const char* fmt, ...) __attribute__((format(printf, 2, 3)));
+std::string strf(const char* fmt, ...) __attribute__((format(printf, 1, 2)));
+std::string hex(const uint8_t* p, size_t n, size_t limit = 64);
+inline std::string hex(const Bytes& b, size_t limit = 64) { return hex(b.data(), b.size(), limit); }
+
+// Progress and cancellation for long jobs (scans, processing). `fraction` is 0..1, or < 0
+// when unknown. Return false to ask the job to stop at the next safe point.
+using Progress = std::function<bool(const std::string& stage, double fraction)>;
+
+struct Cancelled : std::runtime_error {
+    Cancelled() : std::runtime_error("cancelled") {}
+};
+
+inline void put16(Bytes& b, uint32_t v) { b.push_back(uint8_t(v >> 8)); b.push_back(uint8_t(v)); }
+inline void put24(Bytes& b, uint32_t v) { b.push_back(uint8_t(v >> 16)); put16(b, v & 0xFFFF); }
+inline void put32(Bytes& b, uint32_t v) { put16(b, v >> 16); put16(b, v & 0xFFFF); }
+inline uint32_t get16(const uint8_t* p) { return (uint32_t(p[0]) << 8) | p[1]; }
+inline uint32_t get32(const uint8_t* p) { return (get16(p) << 16) | get16(p + 2); }
+Bytes from_hex(const char* text);  // "12 00 00" -> bytes
+
+double now_s();  // monotonic seconds
+void sleep_s(double s);
+
+}  // namespace cs

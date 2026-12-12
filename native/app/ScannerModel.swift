@@ -1,0 +1,251 @@
+// SPDX-License-Identifier: GPL-2.0-only
+// The app's state and the jobs it runs through the engine's C interface (capi.h).
+import AppKit
+import Foundation
+
+enum FilmChoice: String, CaseIterable, Identifiable {
+    case auto = "Auto", slide = "Slide", negative = "Negative"
+    var id: String { rawValue }
+}
+
+struct LogLine: Identifiable {
+    let id = UUID()
+    let level: Int32
+    let text: String
+}
+
+/// Shared with the C callbacks: the cancel flag and where progress goes.
+final class JobContext: @unchecked Sendable {
+    weak var model: ScannerModel?
+    var cancelled = false
+    init(model: ScannerModel) { self.model = model }
+}
+
+@MainActor
+final class ScannerModel: ObservableObject {
+    // settings (kept between launches)
+    @Published var folder: URL { didSet { UserDefaults.standard.set(folder.path, forKey: "folder"); refreshFiles() } }
+    @Published var name = ""
+    @Published var film: FilmChoice = .auto
+    @Published var dpi = 0                  // 0 = full resolution
+    @Published var rotate = 0
+    @Published var dust = true              // infrared is captured for it
+    @Published var color = true
+    @Published var simulate = UserDefaults.standard.bool(forKey: "simulate") {
+        didSet { UserDefaults.standard.set(simulate, forKey: "simulate") }
+    }
+
+    // state
+    @Published var busy = false
+    @Published var stage = ""
+    @Published var fraction: Double = -1
+    @Published var status: cs_status?
+    @Published var statusText = "Press Check to find the scanner."
+    @Published var log: [LogLine] = []
+    @Published var shown: URL?
+    @Published var files: [URL] = []
+    @Published var lastError: String?
+    @Published var showLog = true
+
+    private var job: JobContext?
+    let dpis = [2900, 1450, 967, 725, 580, 483, 414, 362, 322, 290]
+
+    init() {
+        let saved = UserDefaults.standard.string(forKey: "folder")
+        let pictures = FileManager.default.urls(for: .picturesDirectory, in: .userDomainMask).first!
+        folder = saved.map { URL(fileURLWithPath: $0) } ?? pictures.appendingPathComponent("Coolscan")
+        try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        installLogCallback()
+        refreshFiles()
+    }
+
+    // MARK: engine plumbing
+
+    private func installLogCallback() {
+        let ctx = Unmanaged.passUnretained(self).toOpaque()
+        cs_set_log_callback({ ctx, level, msg in
+            guard let ctx = ctx, let msg = msg else { return }
+            let model = Unmanaged<ScannerModel>.fromOpaque(ctx).takeUnretainedValue()
+            let text = String(cString: msg)
+            DispatchQueue.main.async { model.append(level, text) }
+        }, ctx)
+    }
+
+    private func append(_ level: Int32, _ text: String) {
+        log.append(LogLine(level: level, text: text))
+        if log.count > 2000 { log.removeFirst(log.count - 2000) }
+    }
+
+    private var connection: cs_connection {
+        cs_connection(simulate: simulate ? 1 : 0, sim_frames: 1, sim_brightness: 1.6)
+    }
+
+    /// Runs `work` off the main thread with the UI marked busy.
+    private func run(_ title: String, _ work: @escaping (JobContext) -> Void) {
+        guard !busy else { return }
+        busy = true
+        stage = title
+        fraction = -1
+        lastError = nil
+        let ctx = JobContext(model: self)
+        job = ctx
+        append(Int32(CS_INFO), "— \(title) —")
+        DispatchQueue.global(qos: .userInitiated).async {
+            work(ctx)
+            DispatchQueue.main.async {
+                self.busy = false
+                self.stage = ""
+                self.job = nil
+                self.refreshFiles()
+            }
+        }
+    }
+
+    func cancel() {
+        job?.cancelled = true
+        stage = "Stopping…"
+    }
+
+    // MARK: actions
+
+    func check() {
+        let conn = connection
+        run("Check") { _ in
+            var st = cs_status()
+            let rc = withUnsafePointer(to: conn) { cs_check($0, &st) }
+            DispatchQueue.main.async {
+                if rc == CS_OK {
+                    self.status = st
+                    self.statusText = self.describe(st)
+                } else {
+                    self.status = nil
+                    self.statusText = Self.string(st.error)
+                    self.lastError = self.statusText
+                }
+            }
+        }
+    }
+
+    func eject() { simple("Eject", cs_eject) }
+    func load() { simple("Load", cs_load) }
+
+    private func simple(_ title: String, _ f: @escaping (UnsafePointer<cs_connection>?, UnsafeMutablePointer<CChar>?, Int32) -> Int32) {
+        let conn = connection
+        run(title) { _ in
+            var err = [CChar](repeating: 0, count: 512)
+            let rc = withUnsafePointer(to: conn) { f($0, &err, 512) }
+            DispatchQueue.main.async {
+                if rc != CS_OK { self.lastError = String(cString: err) }
+                self.check()
+            }
+        }
+    }
+
+    func preview() { scan(preview: true) }
+
+    func scan(preview: Bool = false) {
+        let base = uniqueName(preview ? (cleanName.isEmpty ? "preview" : cleanName) + "-preview"
+                                      : (cleanName.isEmpty ? defaultName() : cleanName))
+        let out = folder.appendingPathComponent(base + (preview ? ".png" : ".tif")).path
+        let conn = connection
+        let req = (preview: preview, dpi: preview ? 0 : dpi, negative: film == .negative && preview,
+                   rotate: rotate, infrared: dust && !preview, color: color)
+        run(preview ? "Preview" : "Scan") { ctx in
+            var result = cs_scan_result()
+            let ctxPtr = Unmanaged.passRetained(ctx).toOpaque()
+            defer { Unmanaged<JobContext>.fromOpaque(ctxPtr).release() }
+            let rc: Int32 = out.withCString { path in
+                var r = cs_scan_request(preview: req.preview ? 1 : 0, dpi: Int32(req.dpi), negative: req.negative ? 1 : 0,
+                                        rotate: Int32(req.rotate), infrared: req.infrared ? 1 : 0, autofocus: -1,
+                                        color: req.color ? 1 : 0, proof: 1, frame: 0, out_path: path)
+                return withUnsafePointer(to: conn) { c in
+                    cs_scan(c, &r, { ctx, stage, fraction in
+                        guard let ctx = ctx else { return 1 }
+                        let job = Unmanaged<JobContext>.fromOpaque(ctx).takeUnretainedValue()
+                        let s = stage.map { String(cString: $0) } ?? ""
+                        DispatchQueue.main.async {
+                            guard let m = job.model, !job.cancelled else { return }
+                            m.stage = s
+                            m.fraction = fraction
+                        }
+                        return job.cancelled ? 0 : 1
+                    }, ctxPtr, &result)
+                }
+            }
+            let show = Self.string(result.show_path)
+            let err = Self.string(result.error)
+            DispatchQueue.main.async {
+                if rc == CS_OK {
+                    if !show.isEmpty { self.shown = URL(fileURLWithPath: show) }
+                } else if rc != CS_CANCELLED {
+                    self.lastError = err
+                }
+            }
+        }
+    }
+
+    // MARK: files
+
+    var cleanName: String {
+        let allowed = CharacterSet.alphanumerics.union(CharacterSet(charactersIn: "-_."))
+        return String(name.trimmingCharacters(in: .whitespaces).unicodeScalars.filter { allowed.contains($0) })
+    }
+
+    private func defaultName() -> String {
+        let f = DateFormatter()
+        f.dateFormat = "'scan_'yyyyMMdd_HHmmss"
+        return f.string(from: Date())
+    }
+
+    /// `name`, or name-2, name-3 … so no earlier scan is overwritten (a scan's files are
+    /// NAME.tif / .png, NAME_<n>.tif and NAME[_n]_final / _ir / _proof / _survey / _mask).
+    func uniqueName(_ name: String) -> String {
+        let existing = (try? FileManager.default.contentsOfDirectory(atPath: folder.path)) ?? []
+        func taken(_ n: String) -> Bool {
+            let pattern = "^" + NSRegularExpression.escapedPattern(for: n) + "(\\.|_(\\d+|final|ir|proof|survey|mask)\\b)"
+            guard let re = try? NSRegularExpression(pattern: pattern, options: .caseInsensitive) else { return false }
+            return existing.contains { re.firstMatch(in: $0, range: NSRange($0.startIndex..., in: $0)) != nil }
+        }
+        if !taken(name) { return name }
+        var k = 2
+        while taken("\(name)-\(k)") { k += 1 }
+        return "\(name)-\(k)"
+    }
+
+    func refreshFiles() {
+        let fm = FileManager.default
+        let urls = (try? fm.contentsOfDirectory(at: folder, includingPropertiesForKeys: [.contentModificationDateKey])) ?? []
+        files = urls.filter { ["png", "jpg"].contains($0.pathExtension.lowercased()) && !$0.lastPathComponent.hasSuffix("_mask.png") }
+            .sorted {
+                let a = (try? $0.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate) ?? .distantPast
+                let b = (try? $1.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate) ?? .distantPast
+                return a > b
+            }
+    }
+
+    func chooseFolder() {
+        let p = NSOpenPanel()
+        p.canChooseDirectories = true
+        p.canChooseFiles = false
+        p.canCreateDirectories = true
+        p.directoryURL = folder
+        p.prompt = "Use Folder"
+        if p.runModal() == .OK, let u = p.url { folder = u }
+    }
+
+    // MARK: helpers
+
+    private func describe(_ s: cs_status) -> String {
+        var parts = ["\(Self.string(s.scanner)) (firmware \(Self.string(s.firmware)))", Self.string(s.adapter)]
+        parts.append(s.film_loaded != 0 ? "film loaded" : "no film")
+        if s.focus >= 0 { parts.append("focus \(s.focus)") }
+        return parts.joined(separator: " · ")
+    }
+
+    static func string<T>(_ tuple: T) -> String {
+        withUnsafeBytes(of: tuple) { raw in
+            let bytes = raw.bindMemory(to: CChar.self)
+            return String(cString: bytes.baseAddress!)
+        }
+    }
+}

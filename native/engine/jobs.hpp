@@ -1,0 +1,48 @@
+// SPDX-License-Identifier: GPL-2.0-only
+// Whole jobs as the CLI and the app run them: preview, scan, eject, load, reset. Each one
+// opens the scanner, does its work and closes it again, as the Python CLI does, so no
+// other program is locked out between jobs.
+#pragma once
+
+#include <string>
+#include <vector>
+
+#include "session.hpp"
+
+namespace cs {
+
+struct ScanJob {
+    bool preview = false;
+    std::optional<int> dpi;
+    bool negative = false;          // preview only: the scanner inverts (scans stay uninverted)
+    int rotate = 0;                 // clockwise: 0, 90, 180, 270
+    bool infrared = false;
+    std::optional<bool> autofocus;  // none: on for scans, off for previews
+    std::optional<int> focus;
+    std::optional<std::array<double, 3>> exposure;  // none: metered
+    bool meter = true;
+    std::optional<bool> meter_balance;
+    bool color = false;             // colour correction wanted (balanced metering)
+    int depth = 0;                  // 0 = maximum, 8
+    int samples = 1;
+    int frame = 0;                  // 0: default (1); strip windows
+    double frame_shift_mm = 0.0;
+    bool ae = false, aewb = false;
+    bool proof = false;
+    bool stretch = false;           // preview: auto-levels instead of a plain gamma
+    std::string out;                // .png for previews, .tif for scans
+};
+
+struct JobResult {
+    std::vector<std::string> files;  // everything written, in order
+    std::string show;                // the best picture to show (preview or proof)
+    int width = 0, height = 0;
+};
+
+void check_rotation(int degrees);
+JobResult run_preview(const OpenOptions& o, const ScanJob& j, const Progress& progress = nullptr);
+JobResult run_scan(const OpenOptions& o, const ScanJob& j, const Progress& progress = nullptr);
+
+std::string path_stem(const std::string& path);  // "a/b.tif" -> "a/b"
+
+}  // namespace cs

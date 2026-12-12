@@ -1,0 +1,181 @@
+// SPDX-License-Identifier: GPL-2.0-only
+// coolscan-native: command-line front end of the C++ engine. Same commands, options and
+// messages as the Python `coolscan` CLI, so the two can be compared on the same scans.
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <map>
+#include <string>
+#include <vector>
+
+#include "../engine/fileio.hpp"
+#include "../engine/jobs.hpp"
+
+using namespace cs;
+
+namespace {
+
+struct Args {
+    std::string command;
+    std::vector<std::string> positional;
+    std::map<std::string, std::string> opts;  // --name -> value ("1" for flags)
+    std::vector<std::string> exposure;
+    bool has(const std::string& k) const { return opts.count(k) > 0; }
+    std::string get(const std::string& k, const std::string& def = "") const {
+        auto it = opts.find(k);
+        return it == opts.end() ? def : it->second;
+    }
+};
+
+const char* USAGE =
+    "usage: coolscan-native COMMAND [options]\n"
+    "commands: devices, probe, preview, scan, eject, load, reset\n"
+    "common: --simulate [--sim-frames N] [--sim-no-film] [--sim-brightness X], -v, --trace,\n"
+    "        --read-kb KB, --frame-offset UNITS\n"
+    "preview/scan: -o FILE, --dpi N, --frame N, --frame-shift MM, --negative | --positive,\n"
+    "        --autofocus | --no-autofocus, --focus N, --exposure R G B, --no-meter, --rotate 0|90|180|270\n"
+    "scan:   --infrared, --depth 8|max, --samples N, --ae, --aewb, --proof, --color, --meter-balance\n";
+
+// Options that take a value.
+const char* VALUED[] = {"-o", "--out", "--dpi", "--frame", "--frame-shift", "--focus", "--rotate", "--read-kb",
+                        "--frame-offset", "--sim-frames", "--sim-brightness", "--depth", "--samples"};
+
+Args parse(int argc, char** argv) {
+    Args a;
+    if (argc < 2) throw std::invalid_argument(USAGE);
+    a.command = argv[1];
+    for (int i = 2; i < argc; i++) {
+        std::string s = argv[i];
+        if (s == "--exposure") {
+            for (int k = 0; k < 3; k++) {
+                if (++i >= argc) throw std::invalid_argument("--exposure needs 3 values");
+                a.exposure.push_back(argv[i]);
+            }
+            continue;
+        }
+        bool valued = false;
+        for (const char* v : VALUED) valued |= s == v;
+        if (valued) {
+            if (++i >= argc) throw std::invalid_argument(s + " needs a value");
+            a.opts[s == "-o" ? "--out" : s] = argv[i];
+        } else if (s.rfind("-", 0) == 0) {
+            a.opts[s == "-v" ? "--verbose" : s] = "1";
+        } else {
+            a.positional.push_back(s);
+        }
+    }
+    return a;
+}
+
+OpenOptions open_options(const Args& a) {
+    OpenOptions o;
+    o.simulate = a.has("--simulate");
+    o.sim.film = !a.has("--sim-no-film");
+    o.sim.n_frames = std::atoi(a.get("--sim-frames", "1").c_str());
+    o.sim.brightness = std::atof(a.get("--sim-brightness", "1.6").c_str());
+    o.trace = a.has("--trace") || a.has("--verbose");
+    if (a.has("--read-kb")) o.read_kb = std::atoi(a.get("--read-kb").c_str());
+    if (a.has("--frame-offset")) o.frame_offset = std::atoi(a.get("--frame-offset").c_str());
+    return o;
+}
+
+ScanJob job_from_args(const Args& a, bool preview) {
+    ScanJob j;
+    j.preview = preview;
+    if (a.has("--dpi")) j.dpi = std::atoi(a.get("--dpi").c_str());
+    j.negative = a.has("--negative");
+    j.rotate = std::atoi(a.get("--rotate", "0").c_str());
+    j.infrared = a.has("--infrared");
+    if (a.has("--autofocus")) j.autofocus = true;
+    if (a.has("--no-autofocus")) j.autofocus = false;
+    if (a.has("--focus")) j.focus = std::atoi(a.get("--focus").c_str());
+    if (a.exposure.size() == 3) {
+        std::array<double, 3> e;
+        for (int k = 0; k < 3; k++) e[size_t(k)] = std::atof(a.exposure[size_t(k)].c_str());
+        j.exposure = e;
+    }
+    j.meter = !a.has("--no-meter");
+    if (a.has("--meter-balance")) j.meter_balance = true;
+    if (a.has("--no-meter-balance")) j.meter_balance = false;
+    j.color = a.has("--color");
+    j.depth = a.get("--depth", "max") == "8" ? 8 : 0;
+    j.samples = std::atoi(a.get("--samples", "1").c_str());
+    j.frame = std::atoi(a.get("--frame", "0").c_str());
+    j.frame_shift_mm = std::atof(a.get("--frame-shift", "0").c_str());
+    j.ae = a.has("--ae");
+    j.aewb = a.has("--aewb");
+    j.proof = a.has("--proof");
+    j.stretch = a.has("--stretch");
+    j.out = a.get("--out");
+    return j;
+}
+
+int cmd_devices() {
+    auto devs = find_devices();
+    if (devs.empty()) {
+        std::printf("No Nikon Coolscan found on USB.\n");
+        return 1;
+    }
+    for (auto& d : devs) std::printf("%s: USB %04x:%04x, %s\n", d.name.c_str(), NIKON_VID, d.pid, d.location.c_str());
+    return 0;
+}
+
+int cmd_probe(const Args& a) {
+    auto cs = open_scanner(open_options(a));
+    const DeviceInfo& i = cs->info;
+    std::printf("Scanner       : %s %s (firmware %s), model %s\n", i.vendor.c_str(), i.product.c_str(), i.revision.c_str(), i.model.c_str());
+    std::printf("Bit depth     : up to %d bits per channel\n", i.maxbits);
+    std::printf("Resolution X  : optical %d, %d-%d dpi\n", i.resx_optical, i.resx_min, i.resx_max);
+    std::printf("Resolution Y  : optical %d, %d-%d dpi\n", i.resy_optical, i.resy_min, i.resy_max);
+    std::printf("Scan area     : %d x %d px at %d dpi (%.1f x %.1f mm)\n", i.boundaryx, i.boundaryy, i.resx_max,
+                i.boundaryx * i.unit_mm(), i.boundaryy * i.unit_mm());
+    std::printf("Adapter       : %s%s\n", i.adapter_desc().c_str(),
+                i.adapter.empty() ? "" : (" (firmware name '" + i.adapter + "')").c_str());
+    std::printf("Frames        : %d (adapter-dependent), frame offset %d\n", i.n_frames, i.frame_offset);
+    std::printf("Focus range   : %d-%d\n", i.focus_min, i.focus_max);
+    bool film = cs->film_present();
+    std::printf("Film loaded   : %s\n", film ? "yes" : "no");
+    if (film) {
+        try {
+            std::printf("Focus position: %d\n", cs->read_focus());
+        } catch (const CoolscanError& e) {
+            std::printf("Focus position: unavailable (%s)\n", e.what());
+        }
+    }
+    if (a.has("--verbose")) std::printf("Inquiry page C1: %s\n", hex(i.raw_c1, 1000).c_str());
+    return 0;
+}
+
+int cmd_simple(const Args& a, const std::string& action) {
+    auto cs = open_scanner(open_options(a));
+    if (action == "eject") cs->eject();
+    else if (action == "load") cs->load();
+    else cs->reset();
+    std::printf("%s: done\n", action.c_str());
+    return 0;
+}
+
+}  // namespace
+
+int main(int argc, char** argv) {
+    try {
+        Args a = parse(argc, argv);
+        if (a.has("--verbose")) set_log_level(Level::Debug);
+        if (a.command == "devices") return cmd_devices();
+        if (a.command == "probe") return cmd_probe(a);
+        if (a.command == "preview") { run_preview(open_options(a), job_from_args(a, true)); return 0; }
+        if (a.command == "scan") { run_scan(open_options(a), job_from_args(a, false)); return 0; }
+        if (a.command == "eject" || a.command == "load" || a.command == "reset") return cmd_simple(a, a.command);
+        std::fprintf(stderr, "%s", USAGE);
+        return 2;
+    } catch (const NoFilmError& e) {
+        std::fprintf(stderr, "No film: %s\n", e.what());
+        return 3;
+    } catch (const std::invalid_argument& e) {
+        std::fprintf(stderr, "%s\n", e.what());
+        return 2;
+    } catch (const std::exception& e) {
+        std::fprintf(stderr, "Error: %s\n", e.what());
+        return 1;
+    }
+}

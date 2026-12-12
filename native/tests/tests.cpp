@@ -1,0 +1,229 @@
+// SPDX-License-Identifier: GPL-2.0-only
+// Engine tests (no test framework needed): run with `make test`.
+#include <cmath>
+#include <cstdio>
+#include <functional>
+#include <string>
+#include <unistd.h>
+#include <vector>
+
+#include "../engine/capi.h"
+#include "../engine/fileio.hpp"
+#include "../engine/jobs.hpp"
+
+using namespace cs;
+
+static int g_failed = 0, g_run = 0;
+#define CHECK(cond)                                                                       \
+    do {                                                                                  \
+        if (!(cond)) {                                                                    \
+            std::printf("    FAILED %s:%d: %s\n", __FILE__, __LINE__, #cond);             \
+            ok = false;                                                                   \
+        }                                                                                 \
+    } while (0)
+
+static void test(const char* name, const std::function<void(bool&)>& f) {
+    bool ok = true;
+    g_run++;
+    try {
+        f(ok);
+    } catch (const std::exception& e) {
+        std::printf("    exception: %s\n", e.what());
+        ok = false;
+    }
+    std::printf("%s %s\n", ok ? "ok  " : "FAIL", name);
+    if (!ok) g_failed++;
+}
+
+static std::unique_ptr<Coolscan> sim(SimOptions o = {}) {
+    OpenOptions oo;
+    oo.simulate = true;
+    oo.sim = o;
+    return open_scanner(oo);
+}
+
+static std::string tmp(const char* name) { return std::string("/tmp/coolscan-native-test-") + std::to_string(getpid()) + "-" + name; }
+
+int main() {
+    set_log_level(Level::Warning);
+
+    test("open and identify the simulated LS-40", [](bool& ok) {
+        auto cs = sim();
+        CHECK(cs->info.model == "LS40");
+        CHECK(cs->info.maxbits == 12);
+        CHECK(cs->info.resx_max == 2900 && cs->info.resx_min == 145);
+        CHECK(cs->info.adapter == "Mount");
+        CHECK(cs->film_present());
+        CHECK(cs->info.resolutions().front() == 2900);
+    });
+
+    test("strip adapter: frame offset is the firmware's slot (boundaryy)", [](bool& ok) {
+        SimOptions o;
+        o.n_frames = 6;
+        auto cs = sim(o);
+        CHECK(cs->info.is_strip_adapter());
+        CHECK(cs->info.frame_offset == SimulatedLS40::BOUNDARY_Y);
+    });
+
+    test("scan reads whole lines in batches, with DMA-burst short reads", [](bool& ok) {
+        SimOptions o;
+        o.burst = 4094;
+        auto cs = sim(o);
+        ScanSettings s;
+        s.resolution = 725;
+        s.depth = 12;
+        Geometry g;
+        Image img = read_scan(*cs, s, &g);
+        CHECK(img.h == g.height && img.w == g.width && img.c == 3 && img.bits == 16);
+        CHECK(g.height == 1062);
+        CHECK(cs->lines_per_read(g, s) > 1);
+    });
+
+    test("odd-width 8-bit lines carry a pad byte per plane", [](bool& ok) {
+        auto cs = sim();
+        ScanSettings s;
+        s.resolution = 263;  // 2900 / 11 = 263 px: odd
+        s.depth = 8;
+        Geometry g;
+        Image img = read_scan(*cs, s, &g);
+        CHECK(g.width % 2 == 1 && g.odd_padding == 1);
+        CHECK(img.bits == 8);
+        // the synthetic slide is a smooth sine: no pad byte may leak in as a step
+        int jumps = 0;
+        for (int x = 1; x < img.w; x++) jumps += std::abs(int(img.at(10, x, 0)) - int(img.at(10, x - 1, 0))) > 20;
+        CHECK(jumps == 0);
+    });
+
+    test("no film: the scan refuses with NoFilmError", [](bool& ok) {
+        SimOptions o;
+        o.film = false;
+        auto cs = sim(o);
+        ScanSettings s;
+        bool thrown = false;
+        try { read_scan(*cs, s); } catch (const NoFilmError&) { thrown = true; }
+        CHECK(thrown);
+    });
+
+    test("past the end of a strip: no film at that frame", [](bool& ok) {
+        SimOptions o;
+        o.n_frames = 6;
+        o.film_frames = 4;
+        auto cs = sim(o);
+        ScanSettings s;
+        s.frame = 5;
+        s.preview = true;
+        bool thrown = false;
+        try { read_scan(*cs, s); } catch (const NoFilmError& e) { thrown = std::string(e.what()).find("frame 5") != std::string::npos; }
+        CHECK(thrown);
+    });
+
+    test("cancel stops between READs and leaves the scanner usable", [](bool& ok) {
+        auto cs = sim();
+        ScanSettings s;
+        s.resolution = 1450;
+        s.depth = 12;
+        int calls = 0;
+        bool cancelled = false;
+        try {
+            read_scan(*cs, s, nullptr, [&](const std::string&, double) { return ++calls < 3; });
+        } catch (const Cancelled&) { cancelled = true; }
+        CHECK(cancelled);
+        // the next command works (the simulator is strict about framing)
+        CHECK(cs->film_present());
+        ScanSettings p;
+        p.preview = true;
+        Image img = read_scan(*cs, p);
+        CHECK(img.h > 0);
+    });
+
+    test("metering keeps highlights below clipping", [](bool& ok) {
+        SimOptions o;
+        o.brightness = 1.6;  // the default exposure would clip
+        auto cs = sim(o);
+        ScanSettings s;
+        s.resolution = 725;
+        RunOptions r;
+        Image img = run_scan(*cs, s, r);
+        auto clip = clipped_fraction(img);
+        CHECK(clip[0] < 0.001 && clip[1] < 0.001 && clip[2] < 0.001);
+        CHECK(s.exposure_rgb[0] < 1200);
+    });
+
+    test("autofocus reads the position back", [](bool& ok) {
+        auto cs = sim();
+        ScanSettings s;
+        s.preview = true;
+        s.autofocus = true;
+        read_scan(*cs, s);
+        CHECK(cs->focus == 731);
+    });
+
+    test("TIFF round trip (16-bit RGB, 8-bit grey, description, dpi, ICC)", [](bool& ok) {
+        Image a(37, 53, 3, 16);
+        for (size_t i = 0; i < a.px.size(); i++) a.px[i] = uint16_t(i * 2654435761u >> 16);
+        std::string p = tmp("a.tif");
+        write_tiff(p, a, {"hello; 2900 dpi", 2900, Bytes{1, 2, 3, 4, 5}});
+        TiffMeta m;
+        Image b = read_tiff(p, &m);
+        CHECK(b.h == a.h && b.w == a.w && b.c == 3 && b.bits == 16 && b.px == a.px);
+        CHECK(m.description == "hello; 2900 dpi" && m.dpi == 2900 && (m.icc == Bytes{1, 2, 3, 4, 5}));
+        Image g(400, 900, 1, 8);  // several strips
+        for (size_t i = 0; i < g.px.size(); i++) g.px[i] = uint16_t(i % 251);
+        write_tiff(p, g, {"x", 0, {}});
+        Image h = read_tiff(p, &m);
+        CHECK(h.c == 1 && h.bits == 8 && h.px == g.px && m.description == "x");
+        std::remove(p.c_str());
+    });
+
+    test("percentile matches numpy's linear interpolation", [](bool& ok) {
+        std::vector<double> v{5, 1, 4, 2, 3};
+        CHECK(std::fabs(percentile(v, 50) - 3) < 1e-12);
+        v = {1, 2, 3, 4};
+        CHECK(std::fabs(percentile(v, 99.9) - 3.997) < 1e-12);
+        v = {10, 0};
+        CHECK(std::fabs(percentile(v, 25) - 2.5) < 1e-12);
+    });
+
+    test("rotation is clockwise", [](bool& ok) {
+        Image a(2, 3, 1, 8);
+        for (int i = 0; i < 6; i++) a.px[size_t(i)] = uint16_t(i);  // rows: 0 1 2 / 3 4 5
+        Image r = rotate_cw(a, 90);                           // rows: 3 0 / 4 1 / 5 2
+        CHECK(r.h == 3 && r.w == 2 && r.at(0, 0, 0) == 3 && r.at(0, 1, 0) == 0 && r.at(2, 1, 0) == 2);
+        Image back = rotate_cw(rotate_cw(rotate_cw(r, 90), 90), 90);
+        CHECK(back.px == a.px);
+    });
+
+    test("C interface (as the app uses it): check, preview, scan, cancel", [](bool& ok) {
+        cs_connection c{1, 1, 1.6};
+        cs_status st;
+        CHECK(cs_check(&c, &st) == CS_OK);
+        CHECK(std::string(st.adapter_name) == "Mount" && st.film_loaded == 1 && st.max_dpi == 2900);
+        std::string out = tmp("capi.tif");
+        cs_scan_request r{};
+        r.dpi = 725;
+        r.infrared = 1;
+        r.autofocus = -1;
+        r.proof = 1;
+        r.out_path = out.c_str();
+        cs_scan_result res;
+        int calls = 0;
+        auto count = [](void* ctx, const char*, double) { ++*static_cast<int*>(ctx); return 1; };
+        CHECK(cs_scan(&c, &r, count, &calls, &res) == CS_OK);
+        CHECK(calls > 2 && res.width == 725 && res.height == 1062);
+        CHECK(std::string(res.show_path) == path_stem(out) + "_proof.png");
+        CHECK(std::string(res.files).find("_ir.tif") != std::string::npos);
+        auto stop = [](void*, const char*, double) { return 0; };
+        CHECK(cs_scan(&c, &r, stop, nullptr, &res) == CS_CANCELLED);
+        cs_scan_request p{};
+        p.preview = 1;
+        p.autofocus = -1;
+        p.rotate = 45;
+        std::string png = tmp("capi.png");
+        p.out_path = png.c_str();
+        CHECK(cs_scan(&c, &p, nullptr, nullptr, &res) == CS_ERROR && std::string(res.error).find("rotation") != std::string::npos);
+        for (const char* suffix : {".tif", "_ir.tif", "_proof.png"}) std::remove((path_stem(out) + suffix).c_str());
+    });
+
+    std::printf("\n%d of %d tests passed\n", g_run - g_failed, g_run);
+    return g_failed ? 1 : 0;
+}

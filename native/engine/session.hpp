@@ -1,0 +1,52 @@
+// SPDX-License-Identifier: GPL-2.0-only
+// Scanning sessions: opening the scanner (real or simulated), metering, reading a scan
+// with progress and a clean cancel. Ports of open_scanner / run_scan / read_scan in
+// coolscan/cli.py and coolscan/metering.py.
+#pragma once
+
+#include <memory>
+
+#include "image.hpp"
+#include "protocol.hpp"
+#include "simulator.hpp"
+
+namespace cs {
+
+struct OpenOptions {
+    bool simulate = false;
+    SimOptions sim;
+    bool trace = false;              // log every USB transfer (Debug level)
+    std::optional<int> read_kb;      // KiB per image READ (0 = one line per READ)
+    std::optional<int> frame_offset; // experimental strip window spacing
+};
+
+std::unique_ptr<Coolscan> open_scanner(const OpenOptions& o);
+
+struct MeterOptions {
+    double target = 0.90, pct = 99.9, start_factor = 0.35, max_factor = 4.0;
+    int tries = 4;
+    bool balance = false;  // meter each channel on its own (used with colour correction)
+};
+
+// Exposure (R, G, B) that puts the frame's highlights at `target` of full scale, from a
+// quick scan at minimum resolution. Without `balance` the R:G:B ratios are kept.
+std::array<double, 3> meter_exposure(Coolscan& cs, const ScanSettings& base, const MeterOptions& m = {},
+                                     const Progress& progress = nullptr);
+
+// Start a scan and read the whole image (H x W x 3 or 4 with infrared). Calls `progress`
+// as lines arrive; if it returns false the scan is stopped cleanly (CANCEL is sent
+// between READs, so the scanner isn't left hung) and Cancelled is thrown.
+Image read_scan(Coolscan& cs, ScanSettings& s, Geometry* g_out = nullptr, const Progress& progress = nullptr);
+
+struct RunOptions {
+    bool meter = true;
+    std::optional<bool> meter_balance;  // none: on when colour correction is on
+    bool color = false;
+    int depth = 0;                      // 0 = the scanner's maximum, 8 = 8-bit
+};
+
+// Meter (unless an exposure was given), scan, and warn about clipping / an empty frame.
+Image run_scan(Coolscan& cs, ScanSettings& s, const RunOptions& r, Geometry* g_out = nullptr,
+               const Progress& progress = nullptr);
+
+}  // namespace cs

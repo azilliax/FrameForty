@@ -9,3 +9,4 @@ build/
 *.png
 *.log
 .DS_Store
+native/build/
