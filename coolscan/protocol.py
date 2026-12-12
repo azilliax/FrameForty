@@ -22,7 +22,7 @@ import math
 import time
 from dataclasses import dataclass, field
 
-from .transport import Transport
+from .transport import Transport, TransportError
 
 log = logging.getLogger("coolscan.proto")
 
@@ -58,6 +58,10 @@ CDB_LEN = {
     0x1C: 6, 0x1D: 6, 0xC0: 6, 0xC1: 6,
     0x24: 10, 0x25: 10, 0x28: 10, 0x2A: 10, 0xE0: 10, 0xE1: 10,
 }
+
+# Default size of one image READ. Whole lines are always asked for, so this is a
+# target, not an exact size.
+DEFAULT_READ_BYTES = 256 * 1024
 
 MODELS = {
     "COOLSCANIII": "LS30",
@@ -209,6 +213,8 @@ class Coolscan:
         self.ready_timeout_s = ready_timeout_s
         self.poll_s = poll_s
         self.focus = 0
+        # Bytes asked for per image READ (whole lines, at least one); <= 0 = one line per READ.
+        self.read_chunk_bytes = DEFAULT_READ_BYTES
         self._scanning = False
         self._reserved = False
 
@@ -219,6 +225,29 @@ class Coolscan:
         if len(r) != 1:
             raise CoolscanError(f"phase check returned {len(r)} bytes")
         return r[0]
+
+    def _read_image_data(self, n: int) -> bytes:
+        """Read n bytes of image data, in as many USB reads as it takes.
+
+        The firmware sends image data in DMA bursts of up to 4094 bytes, which is
+        not a whole number of 64-byte packets (Nikon-Coolscan-RE,
+        driver-guide/scan-data-transfer.md; NikonScan's NKDUSCAN loops the same
+        way), so one USB read may end at a burst boundary. Only used for image
+        READs: for other commands the device may legitimately send less, and a
+        second read would then wait for the USB timeout.
+        """
+        buf = bytearray()
+        while len(buf) < n:
+            try:
+                part = self.t.read(n - len(buf))
+            except TransportError as e:
+                if not buf:
+                    raise
+                raise CoolscanError(f"image READ stopped after {len(buf)} of {n} bytes: {e}") from e
+            if not part:
+                break
+            buf += part
+        return bytes(buf)
 
     def _parse_sense(self, key: int, asc: int, ascq: int, info: int) -> bool:
         """Update self.status; return True if OK, False if an error status."""
@@ -268,7 +297,10 @@ class Coolscan:
         elif phase == Phase.IN:
             if not n_in:
                 raise CoolscanError(f"unexpected data-in phase for opcode 0x{op:02x}")
-            data_in = self.t.read(n_in)
+            if op == 0x28 and cdb[2] == 0x00:
+                data_in = self._read_image_data(n_in)
+            else:
+                data_in = self.t.read(n_in)
             if len(data_in) != n_in:
                 log.warning("short data-in for 0x%02x: %d of %d bytes", op, len(data_in), n_in)
         elif phase == Phase.NONE:
@@ -604,9 +636,25 @@ class Coolscan:
         self._scan(g, s, ScanType.NORMAL)
         return g
 
-    def read_line(self, g: Geometry, s: ScanSettings) -> bytes:
-        """Read one scan line; return raw bytes as delivered (planar per colour)."""
+    def lines_per_read(self, g: Geometry, s: ScanSettings) -> int:
+        """How many lines one READ asks for (at least 1; `read_chunk_bytes` <= 0 means 1)."""
         n = g.line_bytes_in * s.samples_per_scan
+        if self.read_chunk_bytes <= 0:
+            return 1
+        return max(1, min(self.read_chunk_bytes // n, 0xFFFFFF // n))
+
+    def read_lines(self, g: Geometry, s: ScanSettings, count: int) -> bytes:
+        """Read up to `count` scan lines with one READ; return the raw bytes as delivered.
+
+        Lines are back to back, each planar per colour. Never asks past the last line
+        of the image: the firmware sends exactly what was asked for, and asking for
+        more than is left ends in a short transfer with sense 0B-4B-00 (Nikon-Coolscan-RE,
+        driver-guide/scan-data-transfer.md). NikonScan reads many lines per READ too.
+        """
+        n = g.line_bytes_in * s.samples_per_scan
+        count = min(count, g.height - self._lines_read)
+        if count <= 0:
+            raise CoolscanError(f"all {g.height} lines have already been read")
         seen = self.scanner_ready(Status.READY)
         if self._lines_read == 0 and seen & Status.NO_DOCS:
             # Seen on the LS-40 with the SA-21 when the frame is past the end of the
@@ -614,9 +662,25 @@ class Coolscan:
             # then "ready", and the first READ fails with 05-2C-00 (sequence error).
             self._scanning = False
             raise NoFilmError(f"no film at frame {s.frame} (past the end of the strip?)", self.sense)
-        r = self.issue(b("28 00 00 00 00 00") + be24(n) + b"\x00", n_in=n)
-        self._lines_read += 1
+        want = n * count
+        r = self.issue(b("28 00 00 00 00 00") + be24(want) + b"\x00", n_in=want)
+        if len(r) != want:
+            raise CoolscanError(f"READ of {count} line(s) returned {len(r)} of {want} bytes", self.sense)
+        self._lines_read += count
         return r
+
+    def read_line(self, g: Geometry, s: ScanSettings) -> bytes:
+        """Read one scan line; return raw bytes as delivered (planar per colour)."""
+        return self.read_lines(g, s, 1)
+
+    def iter_lines(self, g: Geometry, s: ScanSettings):
+        """Yield the remaining lines of the scan one by one, reading several per READ."""
+        n = g.line_bytes_in * s.samples_per_scan
+        per = self.lines_per_read(g, s)
+        while self._lines_read < g.height:
+            chunk = self.read_lines(g, s, per)
+            for i in range(0, len(chunk), n):
+                yield chunk[i:i + n]
 
     def finish(self) -> None:
         self._scanning = False

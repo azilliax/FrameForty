@@ -248,3 +248,71 @@ def test_negative_frame_shift_keeps_set_boundary_valid():
     img, g = scan_all(cs, s)
     assert g.yoffset == 2 * cs.info.frame_offset - int(1.0 / cs.info.unit_mm)
     cs.close()
+
+
+# ---------------------------------------------------------------- batched reads
+# NikonScan reads many lines per READ and the firmware sends exactly the bytes
+# asked for (Nikon-Coolscan-RE, driver-guide/scan-data-transfer.md). The
+# simulator refuses a READ that is not whole lines or runs past the image end.
+
+def scan_batched(cs, s):
+    g = cs.start(s)
+    rows = [decode_line(raw, g, s.samples_per_scan) for raw in cs.iter_lines(g, s)]
+    cs.finish()
+    return np.stack(rows), g
+
+
+@pytest.mark.parametrize("settings", [
+    ScanSettings(preview=True),
+    ScanSettings(depth=12, resolution=725, infrared=True),
+    ScanSettings(depth=8, resolution=1450 // 3),  # odd width: pad byte per plane
+])
+def test_batched_reads_match_one_line_per_read(settings):
+    sim1, cs1 = make()
+    cs1.read_chunk_bytes = 0
+    img1, g1 = scan_batched(cs1, settings)
+    assert sim1.reads == g1.height
+
+    sim2, cs2 = make()
+    cs2.read_chunk_bytes = 7 * g1.line_bytes_in  # 7 lines per READ; the last READ is shorter
+    img2, g2 = scan_batched(cs2, settings)
+    assert cs2.lines_per_read(g2, settings) == 7
+    assert sim2.reads == -(-g2.height // 7)
+    assert np.array_equal(img1, img2)
+
+
+def test_default_read_size_batches_lines():
+    sim, cs = make()
+    s = ScanSettings(depth=12, resolution=725)
+    img, g = scan_batched(cs, s)
+    per = cs.lines_per_read(g, s)
+    assert per > 1 and per * g.line_bytes_in <= 256 * 1024
+    assert sim.reads == -(-g.height // per)
+
+
+def test_image_data_split_into_bursts_is_reassembled():
+    # The firmware's DMA bursts are 4094 bytes, not a whole number of 64-byte
+    # packets, so one USB read can end early; the host must keep reading.
+    _, cs1 = make()
+    s = ScanSettings(depth=12, resolution=725)
+    img1, _ = scan_batched(cs1, s)
+    sim2, cs2 = make(burst=4094)
+    img2, _ = scan_batched(cs2, s)
+    assert np.array_equal(img1, img2)
+
+
+def test_no_reads_past_the_last_line():
+    sim, cs = make()
+    s = ScanSettings(preview=True)
+    img, g = scan_batched(cs, s)
+    assert img.shape[0] == g.height
+    with pytest.raises(Exception, match="already been read"):
+        cs.read_lines(g, s, 1)
+
+
+def test_frame_past_end_of_strip_raises_no_film_batched():
+    sim, cs = make(n_frames=6, film_frames=4)
+    s = ScanSettings(preview=True, preview_resolution=290, frame=5)
+    g = cs.start(s)
+    with pytest.raises(NoFilmError, match="frame 5"):
+        next(cs.iter_lines(g, s))

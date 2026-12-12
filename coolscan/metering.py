@@ -50,7 +50,7 @@ def _quick_scan(cs: Coolscan, base: ScanSettings, rgb: tuple[float, float, float
                 ae=False, aewb=False, autofocus=False, exposure=1.0, exposure_rgb=rgb,
                 preview_resolution=cs.info.resx_min or None)
     g = cs.start(s)
-    rows = [decode_line(cs.read_line(g, s), g) for _ in range(g.height)]
+    rows = [decode_line(raw, g) for raw in cs.iter_lines(g, s)]
     cs.finish()
     return np.stack(rows)
 
