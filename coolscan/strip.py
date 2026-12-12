@@ -339,6 +339,11 @@ def plan(lay: Layout, pic: Picture, margin: int, register_rows: int, pitch: int 
         if ws >= b or (last_film is not None and k > last_film):
             break
         we = ws + lay.window_height
+        if not parts and lay.window_start(k + 1) <= a and (last_film is None or k + 1 <= last_film):
+            # the next window holds the picture's start too: don't scan a sliver here and join
+            # it on (real 2026-12-12: a picture 0.35 mm before window 1's end, 2.5 mm overlap)
+            k += 1
+            continue
         lo, hi = max(a, ws, covered), min(b, we)
         if hi > lo:
             register = bool(parts) and ws < covered

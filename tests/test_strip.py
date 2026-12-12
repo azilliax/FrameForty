@@ -310,3 +310,17 @@ def test_long_clear_leader():
             assert abs((pic.end - pic.start) - (b - a)) <= 40
     assert lay.pictures[0].end <= w5
     cs.close()
+
+
+def test_picture_starting_in_the_window_overlap_uses_the_later_window():
+    """Real (2026-12-12, a strip with a long leader): picture 1 began 0.35 mm before window
+    1's end, inside the 2.5 mm window 1 / 2 overlap. Window 2 holds its start, so window 1
+    isn't scanned for a sliver to join on."""
+    m = StripModel(lead_clear=4250 - 150 - 150, overlap12=290, n_pictures=3, last_picture=4060)
+    sim, cs, _ = make(m)
+    lay = survey(cs, base_settings(cs), read_scan)
+    pic = lay.pictures[0]
+    assert lay.window_start(2) < pic.start - 57 < lay.window_height
+    parts = plan(lay, pic, margin=57, register_rows=114)
+    assert parts[0].window == 2
+    cs.close()
