@@ -422,6 +422,13 @@ class Coolscan:
         name = r[5:5 + r[4]] if len(r) > 5 else b""
         self.info.adapter = name.split(b"\0", 1)[0].decode("ascii", "replace").strip()
         log.info("Adapter: %s (%r)", self.info.adapter_desc, self.info.adapter)
+        if self.info.is_strip_adapter and self.info.boundaryy:
+            # Real LS-40 + SA-21 (2026-12-11): the firmware captures in slots of
+            # boundaryy (4332) units, and C1 bytes 46-49 = (frames + 2) * 4332. With
+            # SANE's resy_max*1.5+1 (4351) every later window drifts 19 units out of
+            # its slot: window 4 then smeared from +24 past its end instead of +81,
+            # and the end of the last picture was lost.
+            self.info.frame_offset = self.info.boundaryy
         return self.info.adapter
 
     def mode_select(self) -> None:

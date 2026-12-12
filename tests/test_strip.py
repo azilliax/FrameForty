@@ -8,8 +8,8 @@ import pytest
 from coolscan.cli import read_scan
 from coolscan.protocol import Coolscan, ScanSettings
 from coolscan.simulator import SimulatedLS40, StripModel
-from coolscan.strip import (END_EXTENSION, EXTENSION_TOLERANCE, analyse, join, plan, runs, survey,
-                            uniform_rows)
+from coolscan.strip import (END_EXTENSION, EXTENSION_TOLERANCE, LAST_WINDOW_LIMIT, WINDOW_OVERLAP, analyse,
+                            join, plan, runs, survey, uniform_rows)
 
 
 def make(model=None):
@@ -32,20 +32,31 @@ def test_survey_finds_pictures_and_window1_overlap():
     assert abs(lay.overlap12 - m.overlap12) <= pitch
     assert len(lay.pictures) == m.n_pictures
     for pic, (a, b) in zip(lay.pictures, m.picture_spans()):
-        assert abs(pic.start - a) <= pitch and abs(pic.end - b) <= pitch
+        # one survey row, plus how far the real window steps (-23, -12) differ from the
+        # model's WINDOW_OVERLAP; the last window's position isn't known at all (+69 real)
+        tol = pitch + 8 if pic.number < m.n_pictures else pitch + 100
+        assert abs(pic.start - a) <= tol and abs(pic.end - b) <= tol, (pic, (a, b))
     cs.close()
 
 
 def test_every_picture_straddles_two_windows():
     """Like the real strip: each picture needs rows from the next window, and every
-    join is registered (window 1 / 2 overlap; later windows via the end extension)."""
+    join is registered (window 1 / 2 overlap; later windows via the end extension).
+    The last picture's short tail in window 5, the window with the strip's end, is
+    left out instead: that window can't be registered (real LS-40, 2026-12-11)."""
     sim, cs, m = make()
     lay = survey(cs, base_settings(cs), read_scan)
+    assert lay.last_window == 5
     for pic in lay.pictures:
         parts = plan(lay, pic, margin=57, register_rows=345)
+        if pic.number == m.n_pictures:
+            assert [p.window for p in parts] == [pic.number]
+            assert parts[0].ymax == lay.window_height - 1 + LAST_WINDOW_LIMIT
+            assert parts[0].cut_end > 0
+            continue
         assert [p.window for p in parts] == [pic.number, pic.number + 1]
-        assert parts[1].register
-        if pic.number > 1:  # end-to-end windows: the first part runs past its window's end
+        assert parts[1].register and parts[0].cut_end == 0
+        if pic.number > 1:  # the first part runs past its window's end
             assert parts[0].ymax == lay.window_height - 1 + END_EXTENSION
     cs.close()
 
@@ -104,11 +115,14 @@ def test_joined_pictures_are_continuous_film(dpi):
         err = check_rows_match_film(out, where, m)
         assert err.max() < 0.01, f"picture {pic.number}: rows {np.flatnonzero(err >= 0.01)[:10]} aren't the film"
         steps = np.diff(pos)
-        # At 290 dpi the overlap is too few rows to register, so a window that starts up
-        # to 6 units late (real LS-40, 2026-12-11) leaves that much film out: under a row.
-        tol = g.pitchy / 2 if g.pitchy <= 5 else 7
+        # No whole row repeated or missing. Windows overlap by amounts that aren't whole
+        # rows (real: 23 and 12 units), so a seam can be off by up to a row less one unit.
+        tol = g.pitchy - 1
         assert np.abs(steps - g.pitchy).max() <= tol, f"picture {pic.number}: seam steps {sorted(set(steps))}"
         a, b = m.picture_spans()[pic.number - 1]
+        if pic.number == m.n_pictures:  # stops at window 4's usable limit (see plan; rows on the scan grid)
+            b = min(b, m.window_start(4, SimulatedLS40.BOUNDARY_Y) + SimulatedLS40.BOUNDARY_Y + LAST_WINDOW_LIMIT
+                    - g.pitchy)
         assert pos[0] <= a and pos[-1] >= b - g.pitchy  # the whole picture is there
     cs.close()
 
@@ -122,7 +136,7 @@ def test_join_registers_when_survey_estimate_is_off():
     lay.overlap12 += 20  # pretend the survey was 2 rows (290 dpi) off
     out, where, g = scan_picture(cs, s, lay, lay.pictures[0], 580, m)
     assert check_rows_match_film(out, where, m).max() < 0.01
-    assert np.abs(np.diff(where[0]) - g.pitchy).max() <= g.pitchy / 2
+    assert np.abs(np.diff(where[0]) - g.pitchy).max() <= g.pitchy - 1
     cs.close()
 
 
@@ -167,7 +181,8 @@ def test_analyse_real_layout_numbers():
     assert lay.overlap12 == 500
     assert len(lay.pictures) == 4
     starts = [p.start for p in lay.pictures]
-    assert starts == [240, 3832 + 770, 8164 + 740, 12496 + 680]
+    w3 = 3832 + 4332 - WINDOW_OVERLAP
+    assert starts == [240, 3832 + 770, w3 + 740, w3 + 4332 - WINDOW_OVERLAP + 680]
     for pic in lay.pictures:
         assert len(plan(lay, pic, 57, 114)) == 2
 

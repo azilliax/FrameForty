@@ -63,6 +63,19 @@ OVERLAP_MIN_SCORE = 0.95
 END_EXTENSION = 48
 EXTENSION_TOLERANCE = 16  # units: uncertainty of the join after an extended part
 SIDEWAYS_TOLERANCE = 24   # units: how far the strip may move sideways between windows
+# Windows 3, 4, ... overlap the previous one by about this much with the firmware's slot
+# spacing (real LS-40, 4332 spacing, 2026-12-11: 23 and 12 units).
+WINDOW_OVERLAP = 18
+# The window holding the strip's end is placed differently (real: ~+69 past the previous
+# window's end, uncertain) and can't be registered: the previous window's usable rows end
+# at +81, darkened and soft. So a short tail of a picture in that window is left out and
+# the picture ends LAST_WINDOW_LIMIT units past the previous window's end instead.
+LAST_WINDOW_LIMIT = 72
+# Light lost per unit past a window's nominal end, for rows no other window covers (the
+# end of a picture stopped at LAST_WINDOW_LIMIT). Real, 4332 spacing, 2026-12-11: windows
+# 1-3 lost ~2-3% at +32 and 3-5% at +63 (0.0005-0.0008 per unit).
+END_FALLOFF = 0.0006
+LAST_TAIL_MAX = 340       # units (3 mm): longer tails are scanned and joined as usual
 JOIN_MIN_SCORE = 0.3      # band-passed correlation: real joins 0.90-0.97 at 2900 dpi, no match < 0.1;
                           # lower resolutions score less (sideways shifts of a fraction of a pixel)
 
@@ -97,6 +110,7 @@ class Part:
     start: int       # units along the strip (= window start + ymin)
     register: bool   # overlaps the previous part physically: join by correlation
     tolerance: int = 0  # units: how far off the predicted overlap may be
+    cut_end: int = 0    # units of the planned range left out at the end (last-window tail)
 
 
 @dataclass
@@ -105,6 +119,7 @@ class Layout:
     window_height: int  # units
     overlap12: int      # units window 1 overlaps window 2 (0 = none found)
     pictures: list[Picture] = field(default_factory=list)
+    last_window: int | None = None  # window where the survey found the strip's end
 
     def window(self, k: int) -> SurveyWindow:
         return next(w for w in self.windows if w.index == k)
@@ -113,7 +128,7 @@ class Layout:
         """Start of window k along the strip, also for windows not surveyed."""
         if k == 1:
             return 0
-        return self.window_height - self.overlap12 + (k - 2) * self.window_height
+        return self.window_height - self.overlap12 + (k - 2) * (self.window_height - WINDOW_OVERLAP)
 
 
 # ---------------------------------------------------------------------- analysis
@@ -242,11 +257,21 @@ def plan(lay: Layout, pic: Picture, margin: int, register_rows: int, pitch: int 
         k += 1
     if not parts:
         raise ValueError(f"picture {pic.number} is outside the scanned windows")
+    # A part that runs to its window's end is extended so the join has an overlap to
+    # register on (windows 3, ... overlap by only ~18 units on their own).
     for p, nxt in zip(parts, parts[1:]):
-        if not nxt.register and p.ymax == lay.window_height - 1:
+        if p.ymax == lay.window_height - 1:
             p.ymax += END_EXTENSION
             nxt.register = True
-            nxt.tolerance = EXTENSION_TOLERANCE
+            nxt.tolerance = max(nxt.tolerance, EXTENSION_TOLERANCE)
+    tail = parts[-1]
+    if (lay.last_window and len(parts) > 1 and tail.window == lay.last_window and tail.window > 2
+            and tail.ymax - tail.ymin < LAST_TAIL_MAX and parts[-2].ymax >= lay.window_height - 1):
+        prev = parts[-2]
+        prev.ymax = lay.window_height - 1 + LAST_WINDOW_LIMIT
+        prev_end = lay.window_start(prev.window) + prev.ymax + 1
+        parts.pop()
+        prev.cut_end = max(0, b - prev_end)
     return parts
 
 
@@ -298,6 +323,34 @@ def register(prev: np.ndarray, new: np.ndarray, pred: int, search: int, xsearch:
     return best
 
 
+def smear_start(img: np.ndarray, first: int) -> int:
+    """First row of trailing smear, searching back to row `first`; len(img) if none.
+
+    Past what its slot captures, the real scanner repeats the last line (with fresh
+    noise). Smear rows match the last row in mean brightness (within 0.3%) and in
+    detail along the row (correlation 0.9 or more). At least 4 rows count as smear.
+    """
+    a = img[..., :3].astype(np.float64).mean(axis=2)
+    W = a.shape[1]
+    c = a[:, W // 10:W - W // 10]
+    k = np.ones(15) / 15
+    last = c[-1]
+    lm = last.mean()
+    dl = last - np.convolve(last, k, "same")
+    nl = np.sqrt((dl * dl).sum())
+    r = c.shape[0]
+    while r - 1 > first:
+        row = c[r - 2]
+        d = row - np.convolve(row, k, "same")
+        nd = np.sqrt((d * d).sum())
+        corr = (d * dl).sum() / (nd * nl) if nd * nl > 0 else 1.0
+        if abs(row.mean() - lm) > 0.003 * max(lm, 1e-9) or corr < 0.9:
+            break
+        r -= 1
+    r -= 1
+    return r if c.shape[0] - r >= 4 else img.shape[0]
+
+
 def join(pieces: list[tuple[Part, np.ndarray]], pitch: int, window_height: int, pitch_x: int | None = None,
          info: dict | None = None) -> np.ndarray:
     """Join scanned parts (rows at `pitch` units) into one picture.
@@ -316,6 +369,16 @@ def join(pieces: list[tuple[Part, np.ndarray]], pitch: int, window_height: int, 
     columns kept.
     """
     pitch_x = pitch_x or pitch
+    trimmed = []
+    for part, img in pieces:
+        nominal = max(1, -(-(window_height - part.ymin) // pitch))
+        n = smear_start(img, nominal)
+        if n < img.shape[0]:
+            log.warning("window %d repeats its last line from %d units past its end; dropping %d row(s)",
+                        part.window, part.ymin + n * pitch - window_height, img.shape[0] - n)
+            img = img[:n]
+        trimmed.append((part, img))
+    pieces = trimmed
     imgs = [img for _, img in pieces]
     used = [[0, img.shape[0]] for img in imgs]
     offs = [0]
@@ -373,6 +436,12 @@ def join(pieces: list[tuple[Part, np.ndarray]], pitch: int, window_height: int, 
     for j, img in enumerate(imgs):
         a, b = used[j]
         seg = img[a:b, lo - offs[j]:hi - offs[j]]
+        if j == len(imgs) - 1:
+            # rows past this window's end that no later window replaced: undo the
+            # typical light loss there
+            nominal = max(0, -(-(window_height - pieces[j][0].ymin) // pitch))
+            if b > nominal:
+                gains.append((j, nominal, np.full(img.shape[2], END_FALLOFF), pieces[j][0].ymin))
         for (pj, first, rate, ymin) in gains:
             if pj == j and b > first:
                 r0 = max(first, a)
@@ -411,6 +480,7 @@ def survey(cs: Coolscan, base: ScanSettings, read_scan, dpi: int | None = None) 
     s0.exposure = 1.0
     images = []
     pitch = None
+    last = None  # window holding the strip's end (ends in empty gate)
     for k in range(1, max(1, i.n_frames) + 1):
         s = replace(s0, frame=k)
         try:
@@ -427,7 +497,10 @@ def survey(cs: Coolscan, base: ScanSettings, read_scan, dpi: int | None = None) 
         tail = runs(uniform_rows(img8))
         if tail and tail[-1][1] == img8.shape[0] and tail[-1][1] - tail[-1][0] > img8.shape[0] // 2:
             log.info("survey: window %d ends in empty gate; end of the strip", k)
+            last = k
             break
     if not images:
         raise NoFilmError("no film found in any window")
-    return analyse(images, i.boundaryy, pitch, i.unit_mm)
+    lay = analyse(images, i.boundaryy, pitch, i.unit_mm)
+    lay.last_window = last
+    return lay

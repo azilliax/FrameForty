@@ -275,7 +275,7 @@ def save_scan(img, g, info, s, args, out) -> None:
 def cmd_strip(args) -> int:
     from dataclasses import replace
 
-    from .strip import join, plan, survey
+    from .strip import LAST_WINDOW_LIMIT, join, plan, survey
 
     base, ext = _out_paths(args.out)
     ext = ext or ".tif"
@@ -315,6 +315,12 @@ def cmd_strip(args) -> int:
             if wanted is not None and pic.number not in wanted:
                 continue
             parts = plan(lay, pic, margin, reg, pitch=cs.geometry(s).pitchy)
+            if parts[-1].cut_end:
+                log.warning("picture %d: its end runs into window %d, which holds the end of the strip and "
+                            "can't be joined reliably; the picture stops %.1f mm past window %d's end "
+                            "(up to %.1f mm of the planned range, frame edge and margin, left out)",
+                            pic.number, parts[-1].window + 1, LAST_WINDOW_LIMIT * u, parts[-1].window,
+                            parts[-1].cut_end * u)
             main = max(parts, key=lambda p: p.ymax - p.ymin)
             ps = replace(s, frame=main.window, ymin=main.ymin, ymax=main.ymax, ae=False, aewb=False)
             if args.autofocus:
