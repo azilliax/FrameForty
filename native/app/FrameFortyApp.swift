@@ -1,14 +1,14 @@
 // SPDX-License-Identifier: GPL-2.0-only
-// Coolscan for macOS: a native SwiftUI front end for the C++ engine.
+// FrameForty for macOS: a native SwiftUI front end for the C++ engine.
 import AppKit
 import SwiftUI
 
 @main
-struct CoolscanApp: App {
+struct FrameFortyApp: App {
     @StateObject private var model = ScannerModel()
 
     var body: some Scene {
-        WindowGroup("Coolscan") {
+        WindowGroup("FrameForty") {
             ContentView()
                 .environmentObject(model)
                 .frame(minWidth: 900, minHeight: 630)  // the sidebar's settings fit without scrolling
@@ -16,7 +16,7 @@ struct CoolscanApp: App {
         .commands {
             CommandGroup(replacing: .newItem) {}
             CommandGroup(replacing: .appInfo) {
-                Button("About Coolscan") { AppText.showAbout() }
+                Button("About FrameForty") { AppText.showAbout() }
             }
             CommandGroup(replacing: .help) { HelpMenuItem() }
             CommandGroup(after: .toolbar) {
@@ -41,7 +41,7 @@ struct CoolscanApp: App {
             }
         }
 
-        Window("Coolscan Help", id: "help") {
+        Window("FrameForty Help", id: "help") {
             TextFileView(name: "Help")
         }
         .defaultSize(width: 620, height: 680)
@@ -90,7 +90,7 @@ enum AppText {
 struct HelpMenuItem: View {
     @Environment(\.openWindow) private var openWindow
     var body: some View {
-        Button("Coolscan Help") { openWindow(id: "help") }.keyboardShortcut("?", modifiers: .command)
+        Button("FrameForty Help") { openWindow(id: "help") }.keyboardShortcut("?", modifiers: .command)
     }
 }
 
@@ -350,14 +350,14 @@ enum Snapshot {
         }
         let want = env["COOLSCAN_SNAPSHOT_WINDOW"] ?? "main"
         DispatchQueue.main.asyncAfter(deadline: .now() + 3) {
-            if let main = NSApp.windows.first(where: { $0.title == "Coolscan" }) {
+            if let main = NSApp.windows.first(where: { $0.title == "FrameForty" }) {
                 var f = main.frame
                 f.size = NSSize(width: 1000, height: 860)
                 if let h = env["COOLSCAN_SNAPSHOT_HEIGHT"].flatMap(Double.init) { f.size.height = h }
                 main.setFrame(f, display: true)
             }
             if want == "about" { AppText.showAbout() }
-            if want == "help", let item = NSApp.mainMenu?.items.last?.submenu?.items.first(where: { $0.title == "Coolscan Help" }),
+            if want == "help", let item = NSApp.mainMenu?.items.last?.submenu?.items.first(where: { $0.title == "FrameForty Help" }),
                let menu = item.menu {
                 menu.performActionForItem(at: menu.index(of: item))
             }
@@ -366,9 +366,9 @@ enum Snapshot {
             let window = NSApp.windows.first { w in
                 guard w.isVisible else { return false }
                 switch want {
-                case "help": return w.title == "Coolscan Help"
+                case "help": return w.title == "FrameForty Help"
                 case "about": return w is NSPanel
-                default: return w.title == "Coolscan"
+                default: return w.title == "FrameForty"
                 }
             }
             if let view = window?.contentView?.superview ?? window?.contentView,

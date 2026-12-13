@@ -58,7 +58,7 @@ final class ScannerModel: ObservableObject {
     init() {
         let saved = UserDefaults.standard.string(forKey: "folder")
         let pictures = FileManager.default.urls(for: .picturesDirectory, in: .userDomainMask).first!
-        folder = saved.map { URL(fileURLWithPath: $0) } ?? pictures.appendingPathComponent("Coolscan")
+        folder = saved.map { URL(fileURLWithPath: $0) } ?? pictures.appendingPathComponent("FrameForty")
         try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         installLogCallback()
         refreshFiles()
@@ -156,7 +156,7 @@ final class ScannerModel: ObservableObject {
     func preview() { scan(preview: true) }
 
     func scan(preview: Bool = false) {
-        let base = uniqueName(preview ? (cleanName.isEmpty ? "preview" : cleanName) + "-preview"
+        let base = uniqueName(preview ? (cleanName.isEmpty ? "preview" : cleanName + "-preview")
                                       : (cleanName.isEmpty ? defaultName() : cleanName))
         let out = folder.appendingPathComponent(base + (preview ? ".png" : ".tif")).path
         let conn = connection

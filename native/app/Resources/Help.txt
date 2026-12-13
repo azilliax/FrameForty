@@ -1,8 +1,8 @@
-Coolscan Help
+FrameForty Help
 
 Getting started
 1. Connect the scanner by USB and switch it on. It takes about 30 seconds to get ready after power-on.
-2. Open Coolscan. It looks for the scanner by itself; Device Status shows the scanner, the adapter and whether film is loaded. Press Check to look again (for example after switching the scanner on).
+2. Open FrameForty. It looks for the scanner by itself; Device Status shows the scanner, the adapter and whether film is loaded. Press Check to look again (for example after switching the scanner on).
 3. Insert a slide (MA-20) or a strip (SA-21), choose the film type and settings, then press Preview or Scan.
 
 Film

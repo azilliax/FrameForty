@@ -9,7 +9,7 @@
 namespace cs {
 
 KeepAwake::KeepAwake(const std::string& reason) {
-    CFStringRef name = CFStringCreateWithCString(nullptr, ("Coolscan: " + reason).c_str(), kCFStringEncodingUTF8);
+    CFStringRef name = CFStringCreateWithCString(nullptr, ("FrameForty: " + reason).c_str(), kCFStringEncodingUTF8);
     IOPMAssertionID id = 0;
     // Idle sleep only: the display may still sleep, as with `caffeinate -i`.
     IOReturn r = IOPMAssertionCreateWithName(kIOPMAssertionTypePreventUserIdleSystemSleep, kIOPMAssertionLevelOn,
