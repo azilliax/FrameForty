@@ -2,6 +2,7 @@
 // The app's state and the jobs it runs through the engine's C interface (capi.h).
 import AppKit
 import Foundation
+import ImageIO
 
 enum FilmChoice: String, CaseIterable, Identifiable {
     case auto = "Auto", slide = "Slide", negative = "Negative"
@@ -33,6 +34,11 @@ final class ScannerModel: ObservableObject {
     @Published var color = true
     @Published var simulate = UserDefaults.standard.bool(forKey: "simulate") {
         didSet { UserDefaults.standard.set(simulate, forKey: "simulate") }
+    }
+    /// Off: a scan saves only the finished picture (NAME.tif). On: also the raw scan and
+    /// infrared, so it can be processed again later (NAME.tif raw, NAME_final.tif finished).
+    @Published var keepRaw = UserDefaults.standard.bool(forKey: "keepRaw") {
+        didSet { UserDefaults.standard.set(keepRaw, forKey: "keepRaw") }
     }
     @Published var simulateStrip = UserDefaults.standard.bool(forKey: "simulateStrip") {
         didSet { UserDefaults.standard.set(simulateStrip, forKey: "simulateStrip") }
@@ -162,14 +168,15 @@ final class ScannerModel: ObservableObject {
         let conn = connection
         let filmCode: Int32 = film == .auto ? -1 : film == .negative ? 1 : 0
         let req = (preview: preview, dpi: preview ? 0 : dpi, film: preview && film == .auto ? 0 : filmCode,
-                   rotate: rotate, dust: dust && !preview, color: color && !preview)
+                   rotate: rotate, dust: dust && !preview, color: color && !preview, keepRaw: keepRaw)
         run(preview ? "Preview" : "Scan") { ctx in
             var result = cs_scan_result()
             let rc: Int32 = out.withCString { path in
                 var r = cs_scan_request(preview: req.preview ? 1 : 0, dpi: Int32(req.dpi), film: req.film,
                                         rotate: Int32(req.rotate), infrared: req.dust ? 1 : 0, autofocus: -1,
-                                        color: req.color ? 1 : 0, dust: req.dust ? 1 : 0, proof: 1, frame: 0,
-                                        strip_preview: 1, pictures: nil, out_path: path)
+                                        color: req.color ? 1 : 0, dust: req.dust ? 1 : 0, proof: 0, frame: 0,
+                                        strip_preview: 1, pictures: nil, keep_raw: req.keepRaw ? 1 : 0,
+                                        out_path: path)
                 return withUnsafePointer(to: conn) { c in
                     Self.withProgress(ctx) { cb, ptr in cs_scan(c, &r, cb, ptr, &result) }
                 }
@@ -197,7 +204,7 @@ final class ScannerModel: ObservableObject {
         run("Process \(url.lastPathComponent)") { ctx in
             var result = cs_scan_result()
             let rc: Int32 = url.path.withCString { path in
-                var r = cs_process_request(input: path, dust: dust ? 1 : 0, color: color ? 1 : 0, film: filmCode, proof: 1)
+                var r = cs_process_request(input: path, dust: dust ? 1 : 0, color: color ? 1 : 0, film: filmCode, proof: 0)
                 return Self.withProgress(ctx) { cb, ptr in cs_process(&r, cb, ptr, &result) }
             }
             self.finish(rc, result)
@@ -265,12 +272,49 @@ final class ScannerModel: ObservableObject {
     func refreshFiles() {
         let fm = FileManager.default
         let urls = (try? fm.contentsOfDirectory(at: folder, includingPropertiesForKeys: [.contentModificationDateKey])) ?? []
-        files = urls.filter { ["png", "jpg"].contains($0.pathExtension.lowercased()) && !$0.lastPathComponent.hasSuffix("_mask.png") }
+        // Pictures worth showing: finished scans, previews and surveys; not the infrared or
+        // mask files, and not a raw scan whose finished picture (NAME_final) is there too.
+        let names = Set(urls.map { $0.deletingPathExtension().lastPathComponent })
+        files = urls.filter { url in
+            let ext = url.pathExtension.lowercased(), stem = url.deletingPathExtension().lastPathComponent
+            guard ["png", "jpg", "tif", "tiff"].contains(ext) else { return false }
+            if ["_ir", "_mask", "_proof"].contains(where: { stem.hasSuffix($0) }) { return false }
+            return !names.contains(stem + "_final")
+        }
             .sorted {
                 let a = (try? $0.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate) ?? .distantPast
                 let b = (try? $1.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate) ?? .distantPast
                 return a > b
             }
+    }
+
+    // MARK: pictures
+
+    private let imageCache = NSCache<NSString, NSImage>()
+
+    /// The picture at `url`, scaled to at most `maxPixels` on its long side. Scans are large
+    /// 16-bit TIFFs (70 MB at 2900 dpi, ~0.2 s to decode), so results are cached by file and
+    /// modification date. (ImageIO's thumbnail call can't be used: it turns 16-bit greyscale
+    /// TIFFs, the finished black-and-white negatives, almost white.)
+    func image(_ url: URL, maxPixels: Int) -> NSImage? {
+        let date = (try? url.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate)?
+            .timeIntervalSince1970 ?? 0
+        let key = "\(url.path)|\(date)|\(maxPixels)" as NSString
+        if let hit = imageCache.object(forKey: key) { return hit }
+        let noCache = [kCGImageSourceShouldCache: false] as CFDictionary
+        guard let src = CGImageSourceCreateWithURL(url as CFURL, noCache),
+              let cg = CGImageSourceCreateImageAtIndex(src, 0, noCache) else { return nil }
+        let scale = min(1, Double(maxPixels) / Double(max(cg.width, cg.height)))
+        let w = max(1, Int((Double(cg.width) * scale).rounded())), h = max(1, Int((Double(cg.height) * scale).rounded()))
+        guard let space = CGColorSpace(name: CGColorSpace.sRGB),
+              let ctx = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: 0, space: space,
+                                  bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue) else { return nil }
+        ctx.interpolationQuality = .high
+        ctx.draw(cg, in: CGRect(x: 0, y: 0, width: w, height: h))
+        guard let small = ctx.makeImage() else { return nil }
+        let img = NSImage(cgImage: small, size: NSSize(width: w, height: h))
+        imageCache.setObject(img, forKey: key)
+        return img
     }
 
     func chooseFolder() {

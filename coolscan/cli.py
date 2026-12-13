@@ -481,6 +481,11 @@ def process_and_save(rgb, ir, out_path, *, dpi=None, description="", dust=True, 
         print(f"Saved quick-look proof: {proof_path}")
 
 
+# Notes processing adds to a description: a file carrying one is a finished picture.
+PROCESSED_MARKS = ("infrared dust removal", "dust and scratches removed without infrared", "negative converted:",
+                   "colour correction:")
+
+
 def cmd_process(args) -> int:
     import tifffile
 
@@ -515,6 +520,14 @@ def cmd_process(args) -> int:
         if xres is not None:
             num, den = xres.value
             dpi = int(round(num / den)) if den else None
+    done = [m for m in PROCESSED_MARKS if m in desc]
+    if done:
+        # (FrameForty can save only the finished picture, as NAME.tif: processing it again
+        # would convert a negative twice.)
+        print(f"Error: {args.input} is already a finished picture ({done[0]}); process works on a raw scan. "
+              "Keep the raw scan when scanning (the app's \"Also Keep Raw Scans\") to process it again later.",
+              file=sys.stderr)
+        return 2
     negative = args.negative
     if negative is None and not args.color:
         negative = False  # --no-color: leave a negative as it is

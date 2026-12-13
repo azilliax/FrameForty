@@ -214,6 +214,7 @@ int main() {
         r.proof = 1;
         r.dust = 1;
         r.color = 1;
+        r.keep_raw = 1;
         r.out_path = out.c_str();
         cs_scan_result res;
         int calls = 0;
@@ -242,6 +243,34 @@ int main() {
         CHECK(cs_scan(&c, &p, nullptr, nullptr, &res) == CS_ERROR && std::string(res.error).find("rotation") != std::string::npos);
         for (const char* suffix : {".tif", "_ir.tif", "_proof.png", "_final.tif", "_final_proof.png"})
             std::remove((path_stem(out) + suffix).c_str());
+    });
+
+
+    test("finished picture only (the app's default): one file, which process refuses", [](bool& ok) {
+        cs_connection c{1, 1, 1.6, 0};
+        std::string out = tmp("finished.tif");
+        cs_scan_request r{};
+        r.dpi = 725;
+        r.film = -1;
+        r.autofocus = -1;
+        r.dust = 1;
+        r.color = 1;
+        r.out_path = out.c_str();  // keep_raw 0, proof 0
+        cs_scan_result res;
+        CHECK(cs_scan(&c, &r, nullptr, nullptr, &res) == CS_OK);
+        CHECK(std::string(res.files) == out + "\n");
+        CHECK(std::string(res.show_path) == out);
+        for (const char* other : {"_ir.tif", "_final.tif", "_proof.png", "_final_proof.png"})
+            CHECK(!cs::file_exists(cs::path_stem(out) + other));
+        cs::TiffMeta fm;
+        cs::Image fin = cs::read_tiff(out, &fm);
+        CHECK(fin.c == 3 && !fm.icc.empty());
+        CHECK(fm.description.find("infrared dust removal; colour correction") != std::string::npos);
+        cs_process_request pr{out.c_str(), 1, 1, -1, 0};
+        CHECK(cs_process(&pr, nullptr, nullptr, &res) == CS_ERROR);
+        CHECK(std::string(res.error).find("already a finished picture") != std::string::npos);
+        CHECK(!cs::file_exists(cs::path_stem(out) + "_final.tif"));
+        std::remove(out.c_str());
     });
 
     test("strip (SA-21): survey, plan and joined pictures match the simulated film", [](bool& ok) {

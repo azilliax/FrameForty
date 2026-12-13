@@ -30,6 +30,7 @@ struct FrameFortyApp: App {
                 Button("Scan") { model.scan() }.keyboardShortcut("s").disabled(model.busy)
                 Divider()
                 Button("Process a Saved Scan…") { model.processFile() }.keyboardShortcut("o").disabled(model.busy)
+                Toggle("Also Keep Raw Scans", isOn: $model.keepRaw)
                 Divider()
                 Button("Load Film") { model.load() }.disabled(model.busy)
                 Button("Eject Film") { model.eject() }.keyboardShortcut("e").disabled(model.busy)
@@ -228,7 +229,7 @@ struct Viewer: View {
     var body: some View {
         ZStack {
             Color(nsColor: .underPageBackgroundColor)
-            if let url = model.shown, let img = NSImage(contentsOf: url) {
+            if let url = model.shown, let img = model.image(url, maxPixels: 2400) {
                 Image(nsImage: img)
                     .resizable()
                     .interpolation(.high)
@@ -261,7 +262,7 @@ struct Thumbnails: View {
                     ForEach(model.files.prefix(60), id: \.self) { url in
                         Button { model.shown = url } label: {
                             VStack(spacing: 2) {
-                                if let img = NSImage(contentsOf: url) {
+                                if let img = model.image(url, maxPixels: 160) {
                                     Image(nsImage: img).resizable().aspectRatio(contentMode: .fit).frame(height: 54)
                                 }
                                 Text(url.deletingPathExtension().lastPathComponent)

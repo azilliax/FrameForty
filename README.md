@@ -5,7 +5,7 @@ Software to run the **Nikon Coolscan IV ED (LS-40)** film scanner on current com
 - **Slides** (MA-20 slide mount adapter) and **film strips** (SA-21 strip adapter: every picture scanned whole, even where it lies across two of the scanner's windows).
 - **Infrared dust removal** for slides and colour negatives; dust and scratch removal from the picture itself for black-and-white film, which blocks infrared.
 - **Colour and fade correction** for slides; **colour and black-and-white negative conversion**, with automatic detection of the film type.
-- Up to 2900 dpi, 16 bits per channel; the raw scan is always kept (`NAME.tif`) beside the finished picture (`NAME_final.tif`, sRGB).
+- Up to 2900 dpi, 16 bits per channel. The app saves the finished picture (`NAME.tif`, sRGB); **Scanner › Also Keep Raw Scans** keeps the raw scan too (`NAME.tif` raw, `NAME_final.tif` finished), so it can be processed again later. The command-line tools always keep the raw scan.
 
 It has been used with a real LS-40 (firmware 1.05) on macOS on Apple Silicon: slides, strips of colour negatives and a strip of black-and-white negatives. The command layer is ported from SANE's `coolscan3` driver, so the LS-50 and LS-5000 may work too, but they haven't been tried.
 

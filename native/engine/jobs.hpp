@@ -42,6 +42,10 @@ struct ScanJob {
     std::optional<int> survey_dpi;  // resolution of the finding pass (default max/10)
     double margin_mm = 0.5;         // film kept beyond each end of a picture
     bool strip_preview = false;     // preview with the SA-21 and no frame: survey the whole strip
+    // Scans that get processed (dust, colour, a negative): true keeps the raw scan as NAME.tif
+    // (+ NAME_ir.tif, NAME_survey.png for strips) beside NAME_final.tif, as the Python tools
+    // do; false saves only the finished picture, as NAME.tif.
+    bool keep_raw = true;
 };
 
 struct JobResult {

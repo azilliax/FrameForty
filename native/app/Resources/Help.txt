@@ -16,10 +16,11 @@ Scan settings
 - Name: the files' name. Left empty, it's scan_ followed by the date and time.
 
 Files
-Each scan is saved as NAME.tif: the raw, linear 16-bit scan, kept for the archive. With dust removal or colour correction, or for a negative, the finished picture is NAME_final.tif (sRGB). A scan with dust removal also keeps the infrared channel as NAME_ir.tif. A small NAME_proof.png is written for viewing.
+Each scan is saved as one file, NAME.tif: the finished 16-bit picture (sRGB with colour correction, and always for a negative).
+To keep the raw scan as well, turn on Scanner > Also Keep Raw Scans. Then NAME.tif is the raw, linear scan (a negative stays a negative), NAME_ir.tif its infrared channel (with dust removal), and the finished picture is NAME_final.tif. Only a raw scan can be processed again later.
 No file is ever overwritten: a name already used gets -2, -3 and so on.
 Saved in shows the folder; Change… picks another, and the folder button shows the files in the Finder.
-Scanner > Process a Saved Scan… (Command-O) runs dust removal, negative conversion and colour correction again on a raw NAME.tif.
+Scanner > Process a Saved Scan… (Command-O) runs dust removal, negative conversion and colour correction again on a raw scan kept with Also Keep Raw Scans; the result is NAME_final.tif.
 
 Film strips (SA-21)
 Load the strip emulsion side up (the dull side), the end with picture 1 first. The adapter pulls it in by itself.

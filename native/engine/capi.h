@@ -68,6 +68,8 @@ typedef struct {
     int frame;            /* 0 default; strip window number */
     int strip_preview;    /* preview with the SA-21 and no frame: survey the whole strip (NAME_survey.png) */
     const char* pictures; /* strips: "1,3" = only these pictures; NULL or "" = all */
+    int keep_raw;         /* scans: 1 also keeps the raw scan (NAME.tif, NAME_ir.tif) beside NAME_final.tif;
+                             0 saves only the finished picture, as NAME.tif */
     const char* out_path; /* .png for previews, .tif for scans */
 } cs_scan_request;
 

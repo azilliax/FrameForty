@@ -161,6 +161,14 @@ std::vector<std::string> process_file(const ProcessJob& j, std::string* show, co
     std::string out = j.out.empty() ? base + "_final" + ext : j.out;
     std::string desc = meta.description;
     if (!desc.empty() && desc[0] == '{') desc.clear();  // tifffile's own JSON shape, not a description
+    // A finished picture (FrameForty can save only that, as NAME.tif) must not be processed
+    // again: a negative would be converted twice.
+    for (const char* mark : {"infrared dust removal", "dust and scratches removed without infrared",
+                             "negative converted:", "colour correction:"})
+        if (desc.find(mark) != std::string::npos)
+            throw std::invalid_argument(j.input + " is already a finished picture (" + mark +
+                                        "); process works on a raw scan. Keep the raw scan when scanning (the "
+                                        "app's \"Also Keep Raw Scans\") to process it again later");
     std::optional<bool> negative = j.negative;
     if (!negative && !j.color) negative = false;  // --no-color: leave a negative as it is
     if (!negative && desc.find("; negative;") != std::string::npos) negative = false;  // inverted by the scanner

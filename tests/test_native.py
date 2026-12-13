@@ -131,6 +131,21 @@ def test_native_process_refuses_like_python(tmp_path):
         assert py.returncode == cc.returncode == 2, (args, py.stderr, cc.stderr)
 
 
+def test_native_process_refuses_finished_picture_like_python(tmp_path):
+    """A finished picture (FrameForty can save only that, as NAME.tif) isn't processed again:
+    a negative would be converted twice."""
+    rgb, _ = _scenes()["colour_negative"][:2]
+    raw = tmp_path / "neg.tif"
+    tifffile.imwrite(str(raw), rgb, photometric="rgb")
+    done = subprocess.run([NATIVE, "process", str(raw), "--no-dust"], capture_output=True, text=True)
+    assert done.returncode == 0, done.stderr
+    final = str(tmp_path / "neg_final.tif")
+    for cmd in ([sys.executable, "-m", "coolscan"], [NATIVE]):
+        p = subprocess.run(cmd + ["process", final, "--no-dust"], cwd=ROOT, capture_output=True, text=True)
+        assert p.returncode == 2 and "already a finished picture" in p.stderr, (cmd, p.stderr)
+    assert not (tmp_path / "neg_final_final.tif").exists()
+
+
 STRIPS = {
     "default": "",
     "ends_in_w4": "last_picture=3860,trail_clear=0",

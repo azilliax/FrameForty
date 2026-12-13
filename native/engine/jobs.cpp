@@ -100,7 +100,8 @@ JobResult run_preview(const OpenOptions& o, const ScanJob& j, const Progress& pr
 namespace {
 
 // Write a scan: the raw linear NAME.tif (+ NAME_ir.tif, proof) and, with dust removal,
-// colour correction or a negative, NAME_final.tif (port of save_scan in cli.py).
+// colour correction or a negative, NAME_final.tif (port of save_scan in cli.py). Without
+// keep_raw (the app's default), a processed scan is saved only finished, as NAME.tif.
 void save_scan(const Image& img, const Geometry& g, const DeviceInfo& info, const ScanJob& j, const std::string& out,
                JobResult& r, const Progress& progress) {
     Image rgb = rotate_cw(img.channels(0, 3), j.rotate);
@@ -112,25 +113,31 @@ void save_scan(const Image& img, const Geometry& g, const DeviceInfo& info, cons
     std::string desc = strf("%s %s fw %s; %d dpi; %d-bit; %s; exposure %s", info.vendor.c_str(),
                             info.product.c_str(), info.revision.c_str(), g.real_resx, g.real_depth, film_desc,
                             exposure_repr(g).c_str());
-    write_tiff(out, rgb, {desc, g.real_resx, {}});
-    logf(Level::Info, "Saved scan: %s (%d x %d, %s)", out.c_str(), rgb.w, rgb.h, rgb.bits == 16 ? "uint16" : "uint8");
-    r.files.push_back(out);
     r.width = rgb.w;
     r.height = rgb.h;
-    if (img.c == 4) {
-        std::string ir_path = path_stem(out) + "_ir.tif";
-        write_tiff(ir_path, ir_img, {desc + "; infrared", g.real_resx, {}});
-        logf(Level::Info, "Saved infrared: %s", ir_path.c_str());
-        r.files.push_back(ir_path);
+    bool processed = j.dust || j.color || film != Film::Positive;
+    bool raw = j.keep_raw || !processed;  // unprocessed, the raw scan is the finished picture
+    if (raw) {
+        write_tiff(out, rgb, {desc, g.real_resx, {}});
+        logf(Level::Info, "Saved scan: %s (%d x %d, %s)", out.c_str(), rgb.w, rgb.h,
+             rgb.bits == 16 ? "uint16" : "uint8");
+        r.files.push_back(out);
+        r.show = out;
+        if (img.c == 4) {
+            std::string ir_path = path_stem(out) + "_ir.tif";
+            write_tiff(ir_path, ir_img, {desc + "; infrared", g.real_resx, {}});
+            logf(Level::Info, "Saved infrared: %s", ir_path.c_str());
+            r.files.push_back(ir_path);
+        }
+        if (j.proof) {
+            std::string proof = path_stem(out) + "_proof.png";
+            write_png(proof, gamma_8bit(rgb));
+            logf(Level::Info, "Saved quick-look proof: %s", proof.c_str());
+            r.files.push_back(proof);
+            r.show = proof;
+        }
     }
-    if (j.proof) {
-        std::string proof = path_stem(out) + "_proof.png";
-        write_png(proof, gamma_8bit(rgb));
-        logf(Level::Info, "Saved quick-look proof: %s", proof.c_str());
-        r.files.push_back(proof);
-        r.show = proof;
-    }
-    if (j.dust || j.color || film != Film::Positive) {
+    if (processed) {
         ProcessOptions o;
         o.dust = j.dust;
         o.color = j.color || film != Film::Positive;
@@ -140,11 +147,11 @@ void save_scan(const Image& img, const Geometry& g, const DeviceInfo& info, cons
         o.saturation = j.saturation;
         o.save_mask = j.save_mask;
         o.proof = j.proof;
-        std::string show;
-        auto files = process_and_save(rgb, img.c == 4 ? &ir_img : nullptr, path_stem(out) + "_final.tif", g.real_resx,
-                                      desc, o, &show, progress);
+        std::string show, final_path = raw ? path_stem(out) + "_final.tif" : out;
+        auto files = process_and_save(rgb, img.c == 4 ? &ir_img : nullptr, final_path, g.real_resx, desc, o, &show,
+                                      progress);
         r.files.insert(r.files.end(), files.begin(), files.end());
-        if (!show.empty()) r.show = show;
+        r.show = show.empty() ? final_path : show;
     }
 }
 
@@ -180,11 +187,13 @@ JobResult strip_job(Coolscan& cs, const ScanJob& j, const Progress& progress) {
              pic.start * u, pic.end * u, pic.length_mm(u), spans.c_str());
     }
     JobResult r;
-    std::string survey_png = base + "_survey.png";
-    write_png(survey_png, survey_montage(lay));
-    logf(Level::Info, "Saved survey: %s", survey_png.c_str());
-    r.files.push_back(survey_png);
-    r.show = survey_png;
+    if (j.survey_only || j.keep_raw) {  // finished pictures only: no survey file
+        std::string survey_png = base + "_survey.png";
+        write_png(survey_png, survey_montage(lay));
+        logf(Level::Info, "Saved survey: %s", survey_png.c_str());
+        r.files.push_back(survey_png);
+        r.show = survey_png;
+    }
     if (j.survey_only) return r;
     int margin = int(std::nearbyint(j.margin_mm / u));
     int reg = int(std::nearbyint(1.0 / u));  // 1 mm of overlap to register window 1 / window 2
