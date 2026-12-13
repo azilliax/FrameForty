@@ -151,6 +151,7 @@ Image read_tiff(const std::string& path, TiffMeta* meta) {
         uint32_t count = u32(o + 4);
         size_t sz = type == 3 ? 2 : (type == 4 ? 4 : (type == 5 ? 8 : 1));
         size_t len = sz * count, at = len <= 4 ? o + 8 : u32(o + 8);
+        if (raw.count(tag)) continue;  // keep the first (tifffile adds a second ImageDescription: its JSON)
         raw[tag] = {at, len};
         std::vector<uint32_t> vals;
         if (type == 3 || type == 4)

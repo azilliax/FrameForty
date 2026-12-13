@@ -29,7 +29,7 @@ final class ScannerModel: ObservableObject {
     @Published var film: FilmChoice = .auto
     @Published var dpi = 0                  // 0 = full resolution
     @Published var rotate = 0
-    @Published var dust = true              // infrared is captured for it
+    @Published var dust = true              // infrared dust removal (B&W: from the picture)
     @Published var color = true
     @Published var simulate = UserDefaults.standard.bool(forKey: "simulate") {
         didSet { UserDefaults.standard.set(simulate, forKey: "simulate") }
@@ -148,38 +148,76 @@ final class ScannerModel: ObservableObject {
                                       : (cleanName.isEmpty ? defaultName() : cleanName))
         let out = folder.appendingPathComponent(base + (preview ? ".png" : ".tif")).path
         let conn = connection
-        let req = (preview: preview, dpi: preview ? 0 : dpi, negative: film == .negative && preview,
-                   rotate: rotate, infrared: dust && !preview, color: color)
+        let filmCode: Int32 = film == .auto ? -1 : film == .negative ? 1 : 0
+        let req = (preview: preview, dpi: preview ? 0 : dpi, film: preview && film == .auto ? 0 : filmCode,
+                   rotate: rotate, dust: dust && !preview, color: color && !preview)
         run(preview ? "Preview" : "Scan") { ctx in
             var result = cs_scan_result()
-            let ctxPtr = Unmanaged.passRetained(ctx).toOpaque()
-            defer { Unmanaged<JobContext>.fromOpaque(ctxPtr).release() }
             let rc: Int32 = out.withCString { path in
-                var r = cs_scan_request(preview: req.preview ? 1 : 0, dpi: Int32(req.dpi), negative: req.negative ? 1 : 0,
-                                        rotate: Int32(req.rotate), infrared: req.infrared ? 1 : 0, autofocus: -1,
-                                        color: req.color ? 1 : 0, proof: 1, frame: 0, out_path: path)
+                var r = cs_scan_request(preview: req.preview ? 1 : 0, dpi: Int32(req.dpi), film: req.film,
+                                        rotate: Int32(req.rotate), infrared: req.dust ? 1 : 0, autofocus: -1,
+                                        color: req.color ? 1 : 0, dust: req.dust ? 1 : 0, proof: 1, frame: 0,
+                                        out_path: path)
                 return withUnsafePointer(to: conn) { c in
-                    cs_scan(c, &r, { ctx, stage, fraction in
-                        guard let ctx = ctx else { return 1 }
-                        let job = Unmanaged<JobContext>.fromOpaque(ctx).takeUnretainedValue()
-                        let s = stage.map { String(cString: $0) } ?? ""
-                        DispatchQueue.main.async {
-                            guard let m = job.model, !job.cancelled else { return }
-                            m.stage = s
-                            m.fraction = fraction
-                        }
-                        return job.cancelled ? 0 : 1
-                    }, ctxPtr, &result)
+                    Self.withProgress(ctx) { cb, ptr in cs_scan(c, &r, cb, ptr, &result) }
                 }
             }
-            let show = Self.string(result.show_path)
-            let err = Self.string(result.error)
+            self.finish(rc, result)
+        }
+    }
+
+    /// Re-process a saved raw scan into NAME_final.tif (dust removal, negative conversion,
+    /// colour correction), as `coolscan process` does.
+    func processFile() {
+        let p = NSOpenPanel()
+        p.allowedContentTypes = [.tiff]
+        p.directoryURL = folder
+        p.message = "Choose a raw scan (not a _final, _ir or proof file)"
+        p.prompt = "Process"
+        guard p.runModal() == .OK, let url = p.url else { return }
+        let name = url.deletingPathExtension().lastPathComponent
+        if ["_final", "_ir", "_proof", "_mask"].contains(where: { name.hasSuffix($0) }) {
+            lastError = "\(url.lastPathComponent) isn't a raw scan. Choose the scan itself (NAME.tif)."
+            return
+        }
+        let filmCode: Int32 = film == .auto ? -1 : film == .negative ? 1 : 0
+        let (dust, color) = (self.dust, self.color)
+        run("Process \(url.lastPathComponent)") { ctx in
+            var result = cs_scan_result()
+            let rc: Int32 = url.path.withCString { path in
+                var r = cs_process_request(input: path, dust: dust ? 1 : 0, color: color ? 1 : 0, film: filmCode, proof: 1)
+                return Self.withProgress(ctx) { cb, ptr in cs_process(&r, cb, ptr, &result) }
+            }
+            self.finish(rc, result)
+        }
+    }
+
+    /// Calls `body` with a C progress callback that reports to the UI and answers the cancel flag.
+    nonisolated private static func withProgress(_ ctx: JobContext,
+                                                 _ body: (cs_progress_fn, UnsafeMutableRawPointer) -> Int32) -> Int32 {
+        let ptr = Unmanaged.passRetained(ctx).toOpaque()
+        defer { Unmanaged<JobContext>.fromOpaque(ptr).release() }
+        return body({ ctx, stage, fraction in
+            guard let ctx = ctx else { return 1 }
+            let job = Unmanaged<JobContext>.fromOpaque(ctx).takeUnretainedValue()
+            let s = stage.map { String(cString: $0) } ?? ""
             DispatchQueue.main.async {
-                if rc == CS_OK {
-                    if !show.isEmpty { self.shown = URL(fileURLWithPath: show) }
-                } else if rc != CS_CANCELLED {
-                    self.lastError = err
-                }
+                guard let m = job.model, !job.cancelled else { return }
+                m.stage = s
+                m.fraction = fraction
+            }
+            return job.cancelled ? 0 : 1
+        }, ptr)
+    }
+
+    nonisolated private func finish(_ rc: Int32, _ result: cs_scan_result) {
+        let show = Self.string(result.show_path)
+        let err = Self.string(result.error)
+        DispatchQueue.main.async {
+            if rc == CS_OK {
+                if !show.isEmpty { self.shown = URL(fileURLWithPath: show) }
+            } else if rc != CS_CANCELLED {
+                self.lastError = err
             }
         }
     }
@@ -242,7 +280,7 @@ final class ScannerModel: ObservableObject {
         return parts.joined(separator: " · ")
     }
 
-    static func string<T>(_ tuple: T) -> String {
+    nonisolated static func string<T>(_ tuple: T) -> String {
         withUnsafeBytes(of: tuple) { raw in
             let bytes = raw.bindMemory(to: CChar.self)
             return String(cString: bytes.baseAddress!)

@@ -14,7 +14,8 @@ namespace cs {
 struct ScanJob {
     bool preview = false;
     std::optional<int> dpi;
-    bool negative = false;          // preview only: the scanner inverts (scans stay uninverted)
+    std::optional<bool> negative;   // none: detect. Previews: the scanner inverts; scans stay
+                                    // uninverted and NAME_final.tif is the converted positive
     int rotate = 0;                 // clockwise: 0, 90, 180, 270
     bool infrared = false;
     std::optional<bool> autofocus;  // none: on for scans, off for previews
@@ -22,7 +23,10 @@ struct ScanJob {
     std::optional<std::array<double, 3>> exposure;  // none: metered
     bool meter = true;
     std::optional<bool> meter_balance;
-    bool color = false;             // colour correction wanted (balanced metering)
+    bool color = false;             // colour correction into NAME_final.tif (+ balanced metering)
+    bool dust = false;              // dust removal into NAME_final.tif (implies infrared)
+    double sensitivity = 1.0, strength = 1.0, saturation = 1.0;
+    bool save_mask = false;
     int depth = 0;                  // 0 = maximum, 8
     int samples = 1;
     int frame = 0;                  // 0: default (1); strip windows
@@ -36,6 +40,7 @@ struct ScanJob {
 struct JobResult {
     std::vector<std::string> files;  // everything written, in order
     std::string show;                // the best picture to show (preview or proof)
+    std::string film;                // scans: "positive", "colour" or "bw"
     int width = 0, height = 0;
 };
 

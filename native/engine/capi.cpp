@@ -3,7 +3,9 @@
 
 #include <cstring>
 
+#include "awake.hpp"
 #include "jobs.hpp"
+#include "process.hpp"
 
 using namespace cs;
 
@@ -116,7 +118,8 @@ int cs_scan(const cs_connection* c, const cs_scan_request* r, cs_progress_fn pro
         ScanJob j;
         j.preview = r->preview != 0;
         if (r->dpi > 0) j.dpi = r->dpi;
-        j.negative = r->negative != 0;
+        if (r->film >= 0) j.negative = r->film == 1;
+        j.dust = r->dust != 0;
         j.rotate = r->rotate;
         j.infrared = r->infrared != 0;
         if (r->autofocus >= 0) j.autofocus = r->autofocus != 0;
@@ -133,6 +136,28 @@ int cs_scan(const cs_connection* c, const cs_scan_request* r, cs_progress_fn pro
         copy(out->files, sizeof out->files, files);
         out->width = res.width;
         out->height = res.height;
+        copy(out->film, sizeof out->film, res.film);
+    });
+}
+
+int cs_process(const cs_process_request* r, cs_progress_fn progress, void* ctx, cs_scan_result* out) {
+    std::memset(out, 0, sizeof *out);
+    return guarded(out->error, sizeof out->error, [&] {
+        ProcessJob j;
+        j.input = r->input ? r->input : "";
+        j.dust = r->dust != 0;
+        j.color = r->color != 0;
+        if (r->film >= 0) j.negative = r->film == 1;
+        j.proof = r->proof != 0;
+        Progress p;
+        if (progress) p = [progress, ctx](const std::string& stage, double f) { return progress(ctx, stage.c_str(), f) != 0; };
+        KeepAwake awake("processing");
+        std::string show;
+        auto files = process_file(j, &show, p);
+        copy(out->show_path, sizeof out->show_path, show);
+        std::string list;
+        for (auto& f : files) list += f + "\n";
+        copy(out->files, sizeof out->files, list);
     });
 }
 

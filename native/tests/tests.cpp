@@ -202,26 +202,39 @@ int main() {
         cs_scan_request r{};
         r.dpi = 725;
         r.infrared = 1;
+        r.film = -1;
         r.autofocus = -1;
         r.proof = 1;
+        r.dust = 1;
+        r.color = 1;
         r.out_path = out.c_str();
         cs_scan_result res;
         int calls = 0;
         auto count = [](void* ctx, const char*, double) { ++*static_cast<int*>(ctx); return 1; };
         CHECK(cs_scan(&c, &r, count, &calls, &res) == CS_OK);
         CHECK(calls > 2 && res.width == 725 && res.height == 1062);
-        CHECK(std::string(res.show_path) == path_stem(out) + "_proof.png");
+        CHECK(std::string(res.show_path) == path_stem(out) + "_final_proof.png");
         CHECK(std::string(res.files).find("_ir.tif") != std::string::npos);
+        CHECK(std::string(res.film) == "positive");
+        TiffMeta fm;
+        Image fin = read_tiff(path_stem(out) + "_final.tif", &fm);
+        CHECK(fin.c == 3 && fin.bits == 16 && !fm.icc.empty());
+        CHECK(fm.description.find("infrared dust removal; colour correction") != std::string::npos);
+        // and again offline, as "Process a Saved Scan" does
+        cs_process_request pr{out.c_str(), 1, 1, -1, 0};
+        CHECK(cs_process(&pr, nullptr, nullptr, &res) == CS_OK);
         auto stop = [](void*, const char*, double) { return 0; };
         CHECK(cs_scan(&c, &r, stop, nullptr, &res) == CS_CANCELLED);
         cs_scan_request p{};
         p.preview = 1;
+        p.film = -1;
         p.autofocus = -1;
         p.rotate = 45;
         std::string png = tmp("capi.png");
         p.out_path = png.c_str();
         CHECK(cs_scan(&c, &p, nullptr, nullptr, &res) == CS_ERROR && std::string(res.error).find("rotation") != std::string::npos);
-        for (const char* suffix : {".tif", "_ir.tif", "_proof.png"}) std::remove((path_stem(out) + suffix).c_str());
+        for (const char* suffix : {".tif", "_ir.tif", "_proof.png", "_final.tif", "_final_proof.png"})
+            std::remove((path_stem(out) + suffix).c_str());
     });
 
     std::printf("\n%d of %d tests passed\n", g_run - g_failed, g_run);

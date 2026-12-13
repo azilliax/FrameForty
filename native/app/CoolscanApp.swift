@@ -20,6 +20,8 @@ struct CoolscanApp: App {
                 Button("Preview") { model.preview() }.keyboardShortcut("p").disabled(model.busy)
                 Button("Scan") { model.scan() }.keyboardShortcut("s").disabled(model.busy)
                 Divider()
+                Button("Process a Saved Scan…") { model.processFile() }.keyboardShortcut("o").disabled(model.busy)
+                Divider()
                 Button("Load Film") { model.load() }.disabled(model.busy)
                 Button("Eject Film") { model.eject() }.keyboardShortcut("e").disabled(model.busy)
                 Divider()
@@ -94,7 +96,7 @@ struct Sidebar: View {
                     Text("180°").tag(180)
                     Text("90° left").tag(270)
                 }
-                Toggle("Capture infrared (for dust removal)", isOn: $model.dust)
+                Toggle("Remove dust and scratches", isOn: $model.dust)
                 Toggle("Colour correction", isOn: $model.color)
                 TextField("Name", text: $model.name, prompt: Text("automatic"))
             }
@@ -107,6 +109,7 @@ struct Sidebar: View {
                         .buttonStyle(.borderedProminent)
                 }
                 .disabled(model.busy)
+                Button("Process a Saved Scan…") { model.processFile() }.disabled(model.busy)
             }
             Section("Saved in") {
                 HStack {
@@ -120,7 +123,7 @@ struct Sidebar: View {
                 Button("Show in Finder") { NSWorkspace.shared.activateFileViewerSelecting([model.shown ?? model.folder]) }
             }
             Section {
-                Text("Dust removal, colour correction, negative conversion and whole strips are still being moved into the native app. For now it saves the raw scan (and infrared) with a quick-look proof.")
+                Text("Each scan is saved as NAME.tif (the raw scan, kept for the archive) and, with dust removal or colour correction, NAME_final.tif. Negatives are detected and converted. Whole strips on the SA-21 still need the Python app.")
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }

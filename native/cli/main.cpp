@@ -9,7 +9,9 @@
 #include <vector>
 
 #include "../engine/fileio.hpp"
+#include "../engine/awake.hpp"
 #include "../engine/jobs.hpp"
+#include "../engine/process.hpp"
 
 using namespace cs;
 
@@ -29,16 +31,19 @@ struct Args {
 
 const char* USAGE =
     "usage: coolscan-native COMMAND [options]\n"
-    "commands: devices, probe, preview, scan, eject, load, reset\n"
+    "commands: devices, probe, preview, scan, process, eject, load, reset\n"
     "common: --simulate [--sim-frames N] [--sim-no-film] [--sim-brightness X], -v, --trace,\n"
     "        --read-kb KB, --frame-offset UNITS\n"
     "preview/scan: -o FILE, --dpi N, --frame N, --frame-shift MM, --negative | --positive,\n"
     "        --autofocus | --no-autofocus, --focus N, --exposure R G B, --no-meter, --rotate 0|90|180|270\n"
-    "scan:   --infrared, --depth 8|max, --samples N, --ae, --aewb, --proof, --color, --meter-balance\n";
+    "scan:   --infrared, --depth 8|max, --samples N, --ae, --aewb, --proof, --dust, --color, --meter-balance\n"
+    "process NAME.tif: -o FILE, --ir FILE, --no-dust, --no-color, --negative | --positive, --proof\n"
+    "scan/process: --sensitivity X, --strength X, --saturation X, --save-mask\n";
 
 // Options that take a value.
 const char* VALUED[] = {"-o", "--out", "--dpi", "--frame", "--frame-shift", "--focus", "--rotate", "--read-kb",
-                        "--frame-offset", "--sim-frames", "--sim-brightness", "--depth", "--samples"};
+                        "--frame-offset", "--sim-frames", "--sim-brightness", "--depth", "--samples",
+                        "--ir", "--sensitivity", "--strength", "--saturation"};
 
 Args parse(int argc, char** argv) {
     Args a;
@@ -83,7 +88,13 @@ ScanJob job_from_args(const Args& a, bool preview) {
     ScanJob j;
     j.preview = preview;
     if (a.has("--dpi")) j.dpi = std::atoi(a.get("--dpi").c_str());
-    j.negative = a.has("--negative");
+    if (a.has("--negative")) j.negative = true;
+    if (a.has("--positive")) j.negative = false;
+    j.dust = a.has("--dust");
+    j.sensitivity = std::atof(a.get("--sensitivity", "1").c_str());
+    j.strength = std::atof(a.get("--strength", "1").c_str());
+    j.saturation = std::atof(a.get("--saturation", "1").c_str());
+    j.save_mask = a.has("--save-mask");
     j.rotate = std::atoi(a.get("--rotate", "0").c_str());
     j.infrared = a.has("--infrared");
     if (a.has("--autofocus")) j.autofocus = true;
@@ -108,6 +119,26 @@ ScanJob job_from_args(const Args& a, bool preview) {
     j.stretch = a.has("--stretch");
     j.out = a.get("--out");
     return j;
+}
+
+int cmd_process(const Args& a) {
+    if (a.positional.size() != 1) throw std::invalid_argument("process needs one scan: process NAME.tif");
+    ProcessJob j;
+    j.input = a.positional[0];
+    j.ir = a.get("--ir");
+    j.out = a.get("--out");
+    j.dust = !a.has("--no-dust");
+    j.color = !a.has("--no-color");
+    if (a.has("--negative")) j.negative = true;
+    if (a.has("--positive")) j.negative = false;
+    j.sensitivity = std::atof(a.get("--sensitivity", "1").c_str());
+    j.strength = std::atof(a.get("--strength", "1").c_str());
+    j.saturation = std::atof(a.get("--saturation", "1").c_str());
+    j.save_mask = a.has("--save-mask");
+    j.proof = a.has("--proof");
+    std::unique_ptr<KeepAwake> awake = std::make_unique<KeepAwake>("processing");
+    process_file(j);
+    return 0;
 }
 
 int cmd_devices() {
@@ -164,6 +195,7 @@ int main(int argc, char** argv) {
         if (a.command == "devices") return cmd_devices();
         if (a.command == "probe") return cmd_probe(a);
         if (a.command == "preview") { run_preview(open_options(a), job_from_args(a, true)); return 0; }
+        if (a.command == "process") return cmd_process(a);
         if (a.command == "scan") { run_scan(open_options(a), job_from_args(a, false)); return 0; }
         if (a.command == "eject" || a.command == "load" || a.command == "reset") return cmd_simple(a, a.command);
         std::fprintf(stderr, "%s", USAGE);

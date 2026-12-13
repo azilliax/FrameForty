@@ -49,11 +49,12 @@ int cs_load(const cs_connection* c, char* error, int error_len);
 typedef struct {
     int preview;          /* 1: quick 8-bit preview written as PNG */
     int dpi;              /* 0: default (preview: max/10, scan: max) */
-    int negative;         /* preview: let the scanner invert */
+    int film;             /* -1 detect, 0 slide (positive), 1 negative */
     int rotate;           /* clockwise: 0, 90, 180, 270 */
     int infrared;         /* scan: also capture infrared (NAME_ir.tif) */
     int autofocus;        /* -1 default (on for scans), 0 off, 1 on */
-    int color;            /* colour correction wanted: meter each channel on its own */
+    int color;            /* colour correction into NAME_final.tif (meters each channel on its own) */
+    int dust;             /* dust removal into NAME_final.tif (captures infrared) */
     int proof;            /* scan: also write NAME_proof.png */
     int frame;            /* 0 default; strip window number */
     const char* out_path; /* .png for previews, .tif for scans */
@@ -63,11 +64,23 @@ typedef struct {
     char show_path[1024]; /* the picture to show (preview or proof), "" if none */
     char files[4096];     /* files written, one per line */
     int width, height;
+    char film[16];        /* scans: "positive", "colour" or "bw" */
     char error[512];
 } cs_scan_result;
 
 int cs_scan(const cs_connection* c, const cs_scan_request* r, cs_progress_fn progress, void* ctx,
             cs_scan_result* out);
+
+/* Process a saved raw scan (NAME.tif, with NAME_ir.tif if present) into NAME_final.tif:
+ * dust removal, negative conversion and colour correction, as in `coolscan process`. */
+typedef struct {
+    const char* input;
+    int dust, color;      /* 1 = on */
+    int film;             /* -1 from the description / detected, 0 slide, 1 negative */
+    int proof;
+} cs_process_request;
+
+int cs_process(const cs_process_request* r, cs_progress_fn progress, void* ctx, cs_scan_result* out);
 
 #ifdef __cplusplus
 }

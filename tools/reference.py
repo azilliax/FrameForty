@@ -3,6 +3,7 @@
 
     python tools/reference.py build [--only TEXT]   # record (overwrites)
     python tools/reference.py check [--only TEXT]   # rerun and compare
+    python tools/reference.py check --native        # the native (C++) engine against it
 
 Every raw scan found here (NAME.tif, not *_final / *_ir / proofs) is run through
 `coolscan process` (dust + colour, film type auto-detected), and the reference keeps:
@@ -36,6 +37,8 @@ sys.path.insert(0, ROOT)
 from coolscan import cli  # noqa: E402
 
 REF = os.path.join(ROOT, "reference")
+NATIVE = os.path.join(ROOT, "native", "build", "coolscan-native")
+USE_NATIVE = False
 THUMB = 16
 SKIP = ("_final", "_ir", "_proof", "_mask", "_survey")
 
@@ -85,10 +88,20 @@ def run(rel: str) -> dict:
             args += ["--ir", base + "_ir.tif"]
         log = io.StringIO()
         t0 = time.time()
-        with redirect_stdout(log):
-            rc = cli.main(args)
-            if rc == 2 and "_ir" not in " ".join(args):   # no infrared: colour film without dust removal
-                rc = cli.main(args + ["--no-dust"])
+        if USE_NATIVE:
+            import subprocess
+
+            def call(a):
+                p = subprocess.run([NATIVE] + a, capture_output=True, text=True)
+                log.write(p.stdout + p.stderr)
+                return p.returncode
+        else:
+            def call(a):
+                with redirect_stdout(log):
+                    return cli.main(a)
+        rc = call(args)
+        if rc == 2 and "_ir" not in " ".join(args):   # no infrared: colour film without dust removal
+            rc = call(args + ["--no-dust"])
         if rc != 0:
             raise RuntimeError(f"process failed ({rc}): {log.getvalue()[-500:]}")
         img = tifffile.imread(out)
@@ -165,7 +178,13 @@ def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("action", choices=("build", "check"))
     ap.add_argument("--only", help="only scans whose path contains this")
+    ap.add_argument("--native", action="store_true", help="run the native engine (native/build/coolscan-native)")
     a = ap.parse_args(argv)
+    if a.native:
+        global USE_NATIVE
+        if a.action == "build":
+            ap.error("the reference is built with the Python engine")
+        USE_NATIVE = True
     return build(a.only) if a.action == "build" else check(a.only)
 
 
