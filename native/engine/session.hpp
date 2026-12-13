@@ -45,6 +45,9 @@ struct RunOptions {
     int depth = 0;                      // 0 = the scanner's maximum, 8 = 8-bit
 };
 
+// Log the share of clipped highlights (a warning above 0.5%).
+void log_clipping(const Image& img);
+
 // Meter (unless an exposure was given), scan, and warn about clipping / an empty frame.
 Image run_scan(Coolscan& cs, ScanSettings& s, const RunOptions& r, Geometry* g_out = nullptr,
                const Progress& progress = nullptr);

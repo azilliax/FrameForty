@@ -26,6 +26,7 @@ typedef struct {
     int simulate;        /* 1: the built-in simulated LS-40 instead of USB */
     int sim_frames;      /* simulator: frames (> 1 = strip adapter) */
     double sim_brightness;
+    int sim_strip;       /* simulator: a strip of 4 negatives in an SA-21 (sets 6 frames) */
 } cs_connection;
 
 typedef struct {
@@ -57,12 +58,14 @@ typedef struct {
     int dust;             /* dust removal into NAME_final.tif (captures infrared) */
     int proof;            /* scan: also write NAME_proof.png */
     int frame;            /* 0 default; strip window number */
+    int strip_preview;    /* preview with the SA-21 and no frame: survey the whole strip (NAME_survey.png) */
+    const char* pictures; /* strips: "1,3" = only these pictures; NULL or "" = all */
     const char* out_path; /* .png for previews, .tif for scans */
 } cs_scan_request;
 
 typedef struct {
     char show_path[1024]; /* the picture to show (preview or proof), "" if none */
-    char files[4096];     /* files written, one per line */
+    char files[8192];     /* files written, one per line */
     int width, height;
     char film[16];        /* scans: "positive", "colour" or "bw" */
     char error[512];

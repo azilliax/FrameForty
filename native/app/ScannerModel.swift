@@ -34,6 +34,9 @@ final class ScannerModel: ObservableObject {
     @Published var simulate = UserDefaults.standard.bool(forKey: "simulate") {
         didSet { UserDefaults.standard.set(simulate, forKey: "simulate") }
     }
+    @Published var simulateStrip = UserDefaults.standard.bool(forKey: "simulateStrip") {
+        didSet { UserDefaults.standard.set(simulateStrip, forKey: "simulateStrip") }
+    }
 
     // state
     @Published var busy = false
@@ -77,7 +80,7 @@ final class ScannerModel: ObservableObject {
     }
 
     private var connection: cs_connection {
-        cs_connection(simulate: simulate ? 1 : 0, sim_frames: 1, sim_brightness: 1.6)
+        cs_connection(simulate: simulate ? 1 : 0, sim_frames: 1, sim_brightness: 1.6, sim_strip: simulateStrip ? 1 : 0)
     }
 
     /// Runs `work` off the main thread with the UI marked busy.
@@ -157,7 +160,7 @@ final class ScannerModel: ObservableObject {
                 var r = cs_scan_request(preview: req.preview ? 1 : 0, dpi: Int32(req.dpi), film: req.film,
                                         rotate: Int32(req.rotate), infrared: req.dust ? 1 : 0, autofocus: -1,
                                         color: req.color ? 1 : 0, dust: req.dust ? 1 : 0, proof: 1, frame: 0,
-                                        out_path: path)
+                                        strip_preview: 1, pictures: nil, out_path: path)
                 return withUnsafePointer(to: conn) { c in
                     Self.withProgress(ctx) { cb, ptr in cs_scan(c, &r, cb, ptr, &result) }
                 }

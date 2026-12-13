@@ -31,19 +31,22 @@ struct Args {
 
 const char* USAGE =
     "usage: coolscan-native COMMAND [options]\n"
-    "commands: devices, probe, preview, scan, process, eject, load, reset\n"
+    "commands: devices, probe, preview, scan, strip, process, eject, load, reset\n"
     "common: --simulate [--sim-frames N] [--sim-no-film] [--sim-brightness X], -v, --trace,\n"
     "        --read-kb KB, --frame-offset UNITS\n"
     "preview/scan: -o FILE, --dpi N, --frame N, --frame-shift MM, --negative | --positive,\n"
     "        --autofocus | --no-autofocus, --focus N, --exposure R G B, --no-meter, --rotate 0|90|180|270\n"
     "scan:   --infrared, --depth 8|max, --samples N, --ae, --aewb, --proof, --dust, --color, --meter-balance\n"
+    "strip:  as scan, plus --pictures 1,3 --survey-only --survey-dpi N --margin MM\n"
+    "        (scan with the SA-21 and no --frame does the same)\n"
     "process NAME.tif: -o FILE, --ir FILE, --no-dust, --no-color, --negative | --positive, --proof\n"
     "scan/process: --sensitivity X, --strength X, --saturation X, --save-mask\n";
 
 // Options that take a value.
 const char* VALUED[] = {"-o", "--out", "--dpi", "--frame", "--frame-shift", "--focus", "--rotate", "--read-kb",
                         "--frame-offset", "--sim-frames", "--sim-brightness", "--depth", "--samples",
-                        "--ir", "--sensitivity", "--strength", "--saturation"};
+                        "--ir", "--sensitivity", "--strength", "--saturation", "--pictures", "--survey-dpi",
+                        "--margin", "--sim-strip-opts"};
 
 Args parse(int argc, char** argv) {
     Args a;
@@ -78,6 +81,10 @@ OpenOptions open_options(const Args& a) {
     o.sim.film = !a.has("--sim-no-film");
     o.sim.n_frames = std::atoi(a.get("--sim-frames", "1").c_str());
     o.sim.brightness = std::atof(a.get("--sim-brightness", "1.6").c_str());
+    if (a.has("--sim-strip") || a.has("--sim-strip-opts")) {
+        o.sim.n_frames = 6;
+        o.sim.strip = StripModel::parse(a.get("--sim-strip-opts"));
+    }
     o.trace = a.has("--trace") || a.has("--verbose");
     if (a.has("--read-kb")) o.read_kb = std::atoi(a.get("--read-kb").c_str());
     if (a.has("--frame-offset")) o.frame_offset = std::atoi(a.get("--frame-offset").c_str());
@@ -118,6 +125,16 @@ ScanJob job_from_args(const Args& a, bool preview) {
     j.proof = a.has("--proof");
     j.stretch = a.has("--stretch");
     j.out = a.get("--out");
+    std::string pics = a.get("--pictures");
+    for (size_t i = 0; i < pics.size();) {
+        size_t c = pics.find(',', i);
+        std::string v = pics.substr(i, c == std::string::npos ? std::string::npos : c - i);
+        if (!v.empty()) j.pictures.insert(std::atoi(v.c_str()));
+        i = c == std::string::npos ? pics.size() : c + 1;
+    }
+    j.survey_only = a.has("--survey-only");
+    if (a.has("--survey-dpi")) j.survey_dpi = std::atoi(a.get("--survey-dpi").c_str());
+    j.margin_mm = std::atof(a.get("--margin", "0.5").c_str());
     return j;
 }
 
@@ -196,6 +213,11 @@ int main(int argc, char** argv) {
         if (a.command == "probe") return cmd_probe(a);
         if (a.command == "preview") { run_preview(open_options(a), job_from_args(a, true)); return 0; }
         if (a.command == "process") return cmd_process(a);
+        if (a.command == "strip") {
+            if (a.has("--frame") || a.has("--frame-shift")) throw std::invalid_argument("strip scans whole pictures: no --frame");
+            run_strip(open_options(a), job_from_args(a, false));
+            return 0;
+        }
         if (a.command == "scan") { run_scan(open_options(a), job_from_args(a, false)); return 0; }
         if (a.command == "eject" || a.command == "load" || a.command == "reset") return cmd_simple(a, a.command);
         std::fprintf(stderr, "%s", USAGE);

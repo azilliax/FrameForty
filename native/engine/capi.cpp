@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-only
 #include "capi.h"
 
+#include <cstdlib>
 #include <cstring>
 
 #include "awake.hpp"
@@ -23,6 +24,10 @@ OpenOptions opts(const cs_connection* c) {
         o.simulate = true;
         o.sim.n_frames = c->sim_frames > 0 ? c->sim_frames : 1;
         o.sim.brightness = c->sim_brightness > 0 ? c->sim_brightness : 1.6;
+        if (c->sim_strip) {
+            o.sim.n_frames = 6;
+            o.sim.strip = StripModel{};
+        }
     }
     return o;
 }
@@ -126,6 +131,18 @@ int cs_scan(const cs_connection* c, const cs_scan_request* r, cs_progress_fn pro
         j.color = r->color != 0;
         j.proof = r->proof != 0;
         j.frame = r->frame;
+        j.strip_preview = r->strip_preview != 0;
+        if (r->pictures)
+            for (const char* p = r->pictures; *p;) {
+                char* e;
+                long v = std::strtol(p, &e, 10);
+                if (e == p) {
+                    p++;
+                    continue;
+                }
+                j.pictures.insert(int(v));
+                p = e;
+            }
         j.out = r->out_path ? r->out_path : "";
         Progress p;
         if (progress) p = [progress, ctx](const std::string& stage, double f) { return progress(ctx, stage.c_str(), f) != 0; };

@@ -9,7 +9,7 @@ from coolscan.cli import read_scan
 from coolscan.protocol import Coolscan, ScanSettings
 from coolscan.simulator import SimulatedLS40, StripModel
 from coolscan.strip import (END_EXTENSION, EXTENSION_TOLERANCE, LAST_WINDOW_LIMIT, WINDOW_OVERLAP, analyse,
-                            join, plan, runs, survey, uniform_rows)
+                            join, plan, register, runs, survey, uniform_rows)
 
 
 def make(model=None):
@@ -378,4 +378,24 @@ def test_colour_strip_is_not_monochrome():
     sim, cs, m = make()
     lay = survey(cs, base_settings(cs), read_scan)
     assert not lay.monochrome and len(lay.pictures) == 4
+    cs.close()
+
+
+def test_flat_block_does_not_register():
+    """Found porting to C++ (2026-12-12): a join whose new part held only clear film (flat in
+    the simulator) was "registered" on floating-point noise (correlation 0.31-0.54) with a
+    6 px sideways shift. A block with no detail can't register: use the prediction."""
+    rng = np.random.default_rng(0)
+    prev = (20000 * (1 + 0.05 * rng.standard_normal((200, 300, 3)))).astype(np.uint16)
+    flat = np.full((5, 300, 3), 59312, np.uint16)
+    assert register(prev, flat, 13, 5, 6) == (13, 0, 0.0)
+
+
+def test_picture_starting_in_overlap_joins_without_shift():
+    m = StripModel(lead_clear=4250 - 150 - 150, overlap12=290, n_pictures=3, last_picture=4060)
+    sim, cs, _ = make(m)
+    s = base_settings(cs)
+    lay = survey(cs, s, read_scan)
+    out, where, g = scan_picture(cs, s, lay, lay.pictures[0], 580, m)
+    assert check_rows_match_film(out, where, m).max() < 0.01
     cs.close()

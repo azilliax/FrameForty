@@ -28,6 +28,7 @@ struct CoolscanApp: App {
                 Button("Cancel") { model.cancel() }.keyboardShortcut(".").disabled(!model.busy)
                 Divider()
                 Toggle("Use Simulated Scanner", isOn: $model.simulate)
+                Toggle("Simulated Strip Adapter (SA-21)", isOn: $model.simulateStrip).disabled(!model.simulate)
             }
         }
     }
@@ -123,7 +124,7 @@ struct Sidebar: View {
                 Button("Show in Finder") { NSWorkspace.shared.activateFileViewerSelecting([model.shown ?? model.folder]) }
             }
             Section {
-                Text("Each scan is saved as NAME.tif (the raw scan, kept for the archive) and, with dust removal or colour correction, NAME_final.tif. Negatives are detected and converted. Whole strips on the SA-21 still need the Python app.")
+                Text("Each scan is saved as NAME.tif (the raw scan, kept for the archive) and, with dust removal or colour correction, NAME_final.tif. Negatives are detected and converted. With the SA-21 strip adapter, Preview shows the whole strip with its pictures found, and Scan scans every picture whole (NAME_1.tif, NAME_2.tif …), joining the parts that lie in neighbouring windows.")
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }

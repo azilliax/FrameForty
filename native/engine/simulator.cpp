@@ -21,7 +21,7 @@ const uint32_t DEFAULT_EXPOSURE[4] = {0, 120000, 120000, 100000};
 }  // namespace
 
 SimulatedLS40::SimulatedLS40(SimOptions o) : o_(std::move(o)) {
-    if (o_.adapter.empty()) o_.adapter = o_.n_frames > 1 ? "6Strip" : "Mount";
+    if (o_.adapter.empty()) o_.adapter = (o_.n_frames > 1 || o_.strip) ? "6Strip" : "Mount";
 }
 
 void SimulatedLS40::write(const Bytes& data) {
@@ -195,6 +195,7 @@ Bytes SimulatedLS40::execute(const Bytes& cdb, const Bytes& data) {
             // A window is placed and limited by the slot its start falls in.
             int frame = w.y / BOUNDARY_Y + 1;
             bool empty = o_.film_frames && frame > *o_.film_frames;
+            if (o_.strip) empty = o_.strip->window_start(frame, BOUNDARY_Y) >= o_.strip->film_end();
             if (empty && !o_.past_end_black) {
                 tur_queue_ = {{2, 0x04, 0x01, 0}, {6, 0x3F, 0x03, 0}, {2, 0x3A, 0x00, 0x04}};
                 scan_failed_ = true;
@@ -276,12 +277,26 @@ Bytes SimulatedLS40::make_line() {
     double fy = double(y) / std::max(1, s.height - 1);
     const double PI = 3.141592653589793;
     std::vector<std::vector<long>> planes;
+    const StripModel* strip = o_.strip && !s.empty ? &*o_.strip : nullptr;
+    double pos = 0, falloff = 1;
+    if (strip) {
+        // Position inside this window's slot; past what the slot captures the real
+        // scanner repeats the last line.
+        int local = s.y0 - (s.frame - 1) * BOUNDARY_Y + y * s.pitch_y;
+        local = std::min(local, BOUNDARY_Y + strip->slot_extra - 1);
+        pos = strip->window_start(s.frame, BOUNDARY_Y) + local;
+        falloff = 1.0 - strip->end_falloff * std::max(0, local - BOUNDARY_Y + 1);
+    }
     for (int c : s.colors) {
         std::vector<long> p(static_cast<size_t>(W), 0L);
         for (int x = 0; x < W; x++) {
             double v;
             if (s.empty) {
                 v = 0.0;
+            } else if (strip) {
+                double fx = (x + 0.5) / W + double(strip->x_offset(s.frame)) / strip->width_units;
+                v = strip->value(pos, fx, c) * falloff;
+                if (c != 9) v = v * o_.channel_gain[size_t(c - 1)] * windows_[c].exposure / DEFAULT_EXPOSURE[c];
             } else if (c == 9) {  // infrared: bright with a few dark "dust" spots
                 v = 0.9;
                 const double spots[2][3] = {{0.3, 0.3, 0.01}, {0.7, 0.6, 0.02}};
@@ -310,6 +325,168 @@ Bytes SimulatedLS40::make_line() {
         }
     }
     return out;
+}
+
+// ---------------------------------------------------------------- numpy's random numbers
+
+NumpyRandom::NumpyRandom(uint32_t seed) {
+    // SeedSequence(seed).generate_state(4, uint64), then PCG64's seeding
+    const uint32_t INIT_A = 0x43b0d7e5, MULT_A = 0x931e8875, INIT_B = 0x8b51f9dd, MULT_B = 0x58f38ded;
+    const uint32_t MIX_L = 0xca01f9dd, MIX_R = 0x4973f715;
+    uint32_t hc = INIT_A;
+    auto hashmix = [&](uint32_t v) {
+        v ^= hc;
+        hc *= MULT_A;
+        v *= hc;
+        v ^= v >> 16;
+        return v;
+    };
+    auto mix = [&](uint32_t x, uint32_t y) {
+        uint32_t r = MIX_L * x - MIX_R * y;
+        r ^= r >> 16;
+        return r;
+    };
+    uint32_t pool[4];
+    for (int i = 0; i < 4; i++) pool[i] = hashmix(i == 0 ? seed : 0);
+    for (int a = 0; a < 4; a++)
+        for (int b = 0; b < 4; b++)
+            if (a != b) pool[b] = mix(pool[b], hashmix(pool[a]));
+    uint32_t w[8], hb = INIT_B;
+    for (int i = 0; i < 8; i++) {
+        uint32_t v = pool[i % 4];
+        v ^= hb;
+        hb *= MULT_B;
+        v *= hb;
+        v ^= v >> 16;
+        w[i] = v;
+    }
+    uint64_t v64[4];
+    for (int k = 0; k < 4; k++) v64[k] = uint64_t(w[2 * k]) | uint64_t(w[2 * k + 1]) << 32;
+    __uint128_t st = (__uint128_t(v64[0]) << 64) | v64[1], sq = (__uint128_t(v64[2]) << 64) | v64[3];
+    state_ = 0;
+    inc_ = (sq << 1) | 1;
+    step();
+    state_ += st;
+    step();
+}
+
+void NumpyRandom::step() {
+    const __uint128_t M = (__uint128_t(2549297995355413924ULL) << 64) | 4865540595714422341ULL;
+    state_ = state_ * M + inc_;
+}
+
+uint64_t NumpyRandom::next64() {
+    step();
+    uint64_t x = uint64_t(state_ >> 64) ^ uint64_t(state_);
+    unsigned rot = unsigned(state_ >> 122);
+    return (x >> rot) | (x << ((-rot) & 63));
+}
+
+double NumpyRandom::next_double() { return double(next64() >> 11) * (1.0 / 9007199254740992.0); }
+
+// ---------------------------------------------------------------- strip model
+
+StripModel StripModel::parse(const std::string& opts) {
+    StripModel m;
+    size_t i = 0;
+    while (i < opts.size()) {
+        size_t comma = opts.find(',', i);
+        std::string kv = opts.substr(i, comma == std::string::npos ? std::string::npos : comma - i);
+        i = comma == std::string::npos ? opts.size() : comma + 1;
+        if (kv.empty()) continue;
+        size_t eq = kv.find('=');
+        if (eq == std::string::npos) throw std::invalid_argument("--sim-strip-opts: expected key=value, got " + kv);
+        std::string k = kv.substr(0, eq), v = kv.substr(eq + 1);
+        auto list = [&]() {
+            std::vector<int> out;
+            size_t a = 0;
+            while (a <= v.size()) {
+                size_t c = v.find(':', a);
+                out.push_back(std::stoi(v.substr(a, c == std::string::npos ? std::string::npos : c - a)));
+                if (c == std::string::npos) break;
+                a = c + 1;
+            }
+            return out;
+        };
+        if (k == "lead_gate") m.lead_gate = std::stoi(v);
+        else if (k == "lead_clear") m.lead_clear = std::stoi(v);
+        else if (k == "picture") m.picture = std::stoi(v);
+        else if (k == "gap") m.gap = std::stoi(v);
+        else if (k == "n_pictures") m.n_pictures = std::stoi(v);
+        else if (k == "last_picture") m.last_picture = std::stoi(v);
+        else if (k == "trail_clear") m.trail_clear = std::stoi(v);
+        else if (k == "overlap12") m.overlap12 = std::stoi(v);
+        else if (k == "window_gaps") m.window_gaps = list();
+        else if (k == "x_offsets") m.x_offsets = list();
+        else if (k == "end_falloff") m.end_falloff = std::stod(v);
+        else if (k == "mono") m.mono = v == "1" || v == "true" || v == "True";
+        else if (k == "slot_extra") m.slot_extra = std::stoi(v);
+        else throw std::invalid_argument("--sim-strip-opts: unknown key " + k);
+    }
+    return m;
+}
+
+std::vector<std::pair<int, int>> StripModel::picture_spans() const {
+    int a = lead_gate + lead_clear;
+    std::vector<std::pair<int, int>> spans;
+    for (int k = 0; k < n_pictures; k++) spans.push_back({a + k * (picture + gap), a + k * (picture + gap) + picture});
+    if (last_picture && !spans.empty()) spans.back().second = spans.back().first + last_picture;
+    return spans;
+}
+
+int StripModel::film_end() const { return picture_spans().back().second + trail_clear; }
+
+int StripModel::window_start(int k, int height) const {
+    if (k == 1) return 0;
+    int p = height - overlap12;
+    for (int j = 3; j <= k; j++) p += height + window_gaps[size_t(std::min(j - 3, int(window_gaps.size()) - 1))];
+    return p;
+}
+
+int StripModel::x_offset(int k) const { return x_offsets[size_t(std::min(k - 1, int(x_offsets.size()) - 1))]; }
+
+double StripModel::detail(double p, double xu) const {
+    if (grid_.empty()) {
+        NumpyRandom rng(1234);
+        gh_ = film_end() / DETAIL_GRID + 3;
+        gw_ = width_units / DETAIL_GRID + 3;
+        grid_.resize(size_t(gh_) * gw_);
+        for (double& g : grid_) g = rng.uniform(-1, 1);
+    }
+    double fy = p / DETAIL_GRID;
+    double fx = std::clamp(xu / DETAIL_GRID, 0.0, gw_ - 2.001);
+    int i = int(fy), j = int(std::floor(fx));
+    double ty = fy - i, tx = fx - j;
+    auto g = [&](int r, int c) { return grid_[size_t(r) * gw_ + c]; };
+    double r0 = g(i, j) * (1 - ty) + g(i + 1, j) * ty, r1 = g(i, j + 1) * (1 - ty) + g(i + 1, j + 1) * ty;
+    return r0 * (1 - tx) + r1 * tx;
+}
+
+double StripModel::value(double p, double x, int color) const {
+    const double PI = 3.141592653589793;
+    if (p < lead_gate || p >= film_end()) return 1.0;  // empty gate: lamp straight through
+    if (color == 9) return 0.9;
+    auto spans = picture_spans();
+    if (mono) {
+        for (size_t n = 0; n < spans.size(); n++)
+            if (spans[n].first <= p && p < spans[n].second) {
+                double t = 0.35 + 0.2 * std::sin(2 * PI * (1.3 * x + p / 523.0 + 0.37 * double(n))) +
+                           0.1 * std::sin(2 * PI * (3.3 * x - p / 1171.0)) + 0.08 * detail(p, x * width_units);
+                return 0.6 * std::clamp(t, 0.03, 1.0);
+            }
+        double clear = 0.6 * (1.0 - 0.12 * (2 * x - 1) * (2 * x - 1));  // falloff across the film
+        double h = std::sin(std::floor(x * width_units) * 12.9898 + std::floor(p / 10) * 78.233) * 43758.5453;
+        return (h - std::floor(h)) > 0.97 ? clear * 0.45 : clear;  // dust specks
+    }
+    double base = color == 1 ? 0.8 : color == 2 ? 0.5 : 0.3;  // orange negative base
+    for (size_t n = 0; n < spans.size(); n++)
+        if (spans[n].first <= p && p < spans[n].second) {
+            double t = 0.55 + 0.2 * std::sin(2 * PI * (1.3 * x + p / 523.0 + 0.37 * double(n))) +
+                       0.15 * std::sin(2 * PI * (3.1 * x * (1 + color * 0.1) - p / 1171.0)) +
+                       0.08 * std::cos(2 * PI * p / 2389.0) + 0.08 * detail(p, x * width_units);
+            return base * std::clamp(t, 0.05, 1.0);
+        }
+    return base;
 }
 
 }  // namespace cs

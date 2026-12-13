@@ -103,6 +103,7 @@ LAST_WINDOW_LIMIT = 72
 # end of a picture stopped at LAST_WINDOW_LIMIT). Real, 4332 spacing, 2026-12-11: windows
 # 1-3 lost ~2-3% at +32 and 3-5% at +63 (0.0005-0.0008 per unit).
 END_FALLOFF = 0.0006
+FLAT_DETAIL = 1e-6        # RMS band-passed log detail below this: nothing to register on
 JOIN_MIN_SCORE = 0.3      # band-passed correlation: real joins 0.90-0.97 at 2900 dpi, no match < 0.1;
                           # lower resolutions score less (sideways shifts of a fraction of a pixel)
 
@@ -534,6 +535,10 @@ def register(prev: np.ndarray, new: np.ndarray, pred: int, search: int, xsearch:
     ref = b[:, m:W - m]
     ref = ref - ref.mean()
     rn = np.sqrt((ref * ref).sum())
+    if rn <= FLAT_DETAIL * np.sqrt(ref.size):
+        # No detail at all (flat clear film in the simulator; real film has grain ~1e-2):
+        # correlating rounding noise gave "matches" of 0.3-0.5 and a 6 px sideways shift.
+        return pred, 0, 0.0
     best = (pred, 0, -1.0)
     for cand in range(max(block, pred - search), min(pred + search, prev.shape[0]) + 1):
         t = prev.shape[0] - cand
@@ -619,6 +624,7 @@ def join(pieces: list[tuple[Part, np.ndarray]], pitch: int, window_height: int, 
             xsearch = -(-SIDEWAYS_TOLERANCE // pitch_x) + 1
             o, dx, score = register(prev, img, pred, search, xsearch)
             if score < 0:
+                o, dx = pred, 0
                 log.info("join at window %d: overlap too small to register at this resolution; "
                          "using the predicted %d rows", part.window, pred)
             elif score < JOIN_MIN_SCORE:

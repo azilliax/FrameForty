@@ -4,6 +4,7 @@
 // other program is locked out between jobs.
 #pragma once
 
+#include <set>
 #include <string>
 #include <vector>
 
@@ -35,6 +36,12 @@ struct ScanJob {
     bool proof = false;
     bool stretch = false;           // preview: auto-levels instead of a plain gamma
     std::string out;                // .png for previews, .tif for scans
+    // Strips (SA-21; `scan` without a frame number scans whole pictures like `strip`):
+    std::set<int> pictures;         // picture numbers to scan (empty: all)
+    bool survey_only = false;       // only find the pictures (NAME_survey.png)
+    std::optional<int> survey_dpi;  // resolution of the finding pass (default max/10)
+    double margin_mm = 0.5;         // film kept beyond each end of a picture
+    bool strip_preview = false;     // preview with the SA-21 and no frame: survey the whole strip
 };
 
 struct JobResult {
@@ -47,6 +54,8 @@ struct JobResult {
 void check_rotation(int degrees);
 JobResult run_preview(const OpenOptions& o, const ScanJob& j, const Progress& progress = nullptr);
 JobResult run_scan(const OpenOptions& o, const ScanJob& j, const Progress& progress = nullptr);
+// Whole pictures from a strip in the SA-21: NAME_1.tif, NAME_2.tif, ... and NAME_survey.png.
+JobResult run_strip(const OpenOptions& o, const ScanJob& j, const Progress& progress = nullptr);
 
 std::string path_stem(const std::string& path);  // "a/b.tif" -> "a/b"
 

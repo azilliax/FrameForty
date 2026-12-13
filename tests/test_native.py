@@ -3,6 +3,7 @@
 Skipped when the native tool isn't built (`make -C native`).
 """
 import os
+import re
 import subprocess
 import sys
 
@@ -128,3 +129,62 @@ def test_native_process_refuses_like_python(tmp_path):
         py = subprocess.run([sys.executable, "-m", "coolscan"] + args, cwd=ROOT, capture_output=True, text=True)
         cc = subprocess.run([NATIVE] + args, capture_output=True, text=True)
         assert py.returncode == cc.returncode == 2, (args, py.stderr, cc.stderr)
+
+
+STRIPS = {
+    "default": "",
+    "ends_in_w4": "last_picture=3860,trail_clear=0",
+    "cut_by_end": "last_picture=3940,trail_clear=0",
+    "short_lead": "lead_clear=10",
+    "overlap20": "overlap12=20",
+    "long_leader": "lead_clear=4600,n_pictures=3,last_picture=4060",
+    "in_overlap": "lead_clear=3950,overlap12=290,n_pictures=3,last_picture=4060",
+    "w5_located": "lead_clear=3950,overlap12=290,n_pictures=3,last_picture=4060,window_gaps=-23:-12:-424:0",
+    "mono": "mono=1",
+}
+
+
+def _strip_log(text):
+    """The lines that describe the survey, the plan and the joins (timings removed)."""
+    keys = ("join at", "picture", "Survey:", "window", "overlap", "detected", "film base")
+    out = []
+    for line in text.splitlines():
+        if "Saved" in line or line.lstrip().startswith("line ") or not any(k in line for k in keys):
+            continue
+        line = re.sub(r"^(Warning|WARNING|INFO): ", "", line)
+        out.append(re.sub(r" ?\(\d+(\.\d+)? s\)", "", line).strip())
+    return sorted(out)
+
+
+@pytest.mark.parametrize("name,extra", [(n, ["--dpi", "580"]) for n in STRIPS] + [
+    ("default", ["--dpi", "290"]),
+    ("default", ["--dpi", "1450", "--dust", "--color", "--pictures", "2,3", "--proof", "--save-mask"]),
+    ("w5_located", ["--dpi", "2900", "--pictures", "3"]),
+    ("overlap20", ["--survey-only"]),
+])
+def test_native_strip_matches_python(tmp_path, name, extra):
+    """Whole strips on the simulated SA-21: same survey, plan, joins and files as Python;
+    raw pictures identical, processed ones within 1."""
+    opts = ["--sim-strip-opts", STRIPS[name]] if STRIPS[name] else []
+    logs = {}
+    for tag, cmd in (("py", [sys.executable, "-m", "coolscan"]), ("cc", [NATIVE])):
+        p = subprocess.run(cmd + ["strip", "--simulate", "--sim-strip"] + opts + extra +
+                           ["-o", str(tmp_path / f"{tag}_.tif")], capture_output=True, text=True, cwd=ROOT)
+        assert p.returncode == 0, p.stdout + p.stderr
+        logs[tag] = re.sub(r" in [0-9.]+ s", "", p.stdout + p.stderr)
+    assert _strip_log(logs["cc"]) == _strip_log(logs["py"])
+    files = sorted(f.name[3:] for f in tmp_path.glob("py_*"))
+    assert files and files == sorted(f.name[3:] for f in tmp_path.glob("cc_*"))
+    assert ("_survey.png" in files) and (("_1.tif" in files) != ("--survey-only" in extra or "--pictures" in extra))
+    for f in files:
+        a, b = load(str(tmp_path / f"py_{f}")), load(str(tmp_path / f"cc_{f}"))
+        assert a.shape == b.shape, f
+        assert np.abs(a.astype(int) - b.astype(int)).max() <= (1 if "final" in f else 0), f
+
+
+def test_native_scan_with_sa21_scans_the_strip(tmp_path):
+    p = subprocess.run([NATIVE, "scan", "--simulate", "--sim-strip", "--dpi", "290", "--pictures", "1",
+                        "-o", str(tmp_path / "s.tif")], capture_output=True, text=True, cwd=ROOT)
+    assert p.returncode == 0, p.stderr
+    assert "scanning every picture on the strip" in p.stderr
+    assert (tmp_path / "s_survey.png").exists() and (tmp_path / "s_1.tif").exists()

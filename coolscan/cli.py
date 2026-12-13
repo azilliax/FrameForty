@@ -44,7 +44,7 @@ def open_scanner(args):
         if args.sim_strip:
             from .simulator import StripModel
 
-            transport = SimulatedLS40(n_frames=6, strip=StripModel())
+            transport = SimulatedLS40(n_frames=6, strip=StripModel(**_strip_opts(getattr(args, "sim_strip_opts", None))))
         else:
             transport = SimulatedLS40(film=not args.sim_no_film, n_frames=args.sim_frames, brightness=args.sim_brightness)
         poll = 0.01
@@ -69,6 +69,24 @@ def open_scanner(args):
 
 
 # ---------------------------------------------------------------------- commands
+def _strip_opts(text):
+    """StripModel keyword arguments from "key=value,..." (lists as a:b:c)."""
+    out = {}
+    for kv in (text or "").split(","):
+        if not kv:
+            continue
+        k, v = kv.split("=", 1)
+        if k in ("window_gaps", "x_offsets"):
+            out[k] = tuple(int(x) for x in v.split(":"))
+        elif k == "mono":
+            out[k] = v in ("1", "true", "True")
+        elif k == "end_falloff":
+            out[k] = float(v)
+        else:
+            out[k] = int(v)
+    return out
+
+
 def cmd_devices(args) -> int:
     from .transport import find_devices
 
@@ -551,6 +569,9 @@ def make_parser() -> argparse.ArgumentParser:
     common.add_argument("--sim-frames", type=int, default=1, help=argparse.SUPPRESS)
     common.add_argument("--sim-brightness", type=float, default=1.6, help=argparse.SUPPRESS)
     common.add_argument("--sim-strip", action="store_true", help=argparse.SUPPRESS)
+    # simulated strip variants, "key=value,..." (lists as a:b:c), e.g. mono=1,lead_clear=10:
+    # lets tests run the Python and native engines on the same strips
+    common.add_argument("--sim-strip-opts", help=argparse.SUPPRESS)
 
     p = argparse.ArgumentParser(prog="coolscan", description="Test tool for Nikon Coolscan IV ED (LS-40) and related USB film scanners.")
     p.add_argument("--version", action="version", version=f"coolscan-test {__version__}")

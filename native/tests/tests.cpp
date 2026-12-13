@@ -10,6 +10,7 @@
 #include "../engine/capi.h"
 #include "../engine/fileio.hpp"
 #include "../engine/jobs.hpp"
+#include "../engine/simulator.hpp"
 
 using namespace cs;
 
@@ -235,6 +236,43 @@ int main() {
         CHECK(cs_scan(&c, &p, nullptr, nullptr, &res) == CS_ERROR && std::string(res.error).find("rotation") != std::string::npos);
         for (const char* suffix : {".tif", "_ir.tif", "_proof.png", "_final.tif", "_final_proof.png"})
             std::remove((path_stem(out) + suffix).c_str());
+    });
+
+    test("strip (SA-21): survey, plan and joined pictures match the simulated film", [](bool& ok) {
+        using namespace cs;
+        StripModel m;  // 4 pictures of 4060 units, each but the first straddling two windows
+        cs_connection c{1, 6, 1.6, 1};
+        cs_status st;
+        CHECK(cs_check(&c, &st) == CS_OK && std::string(st.adapter_name) == "6Strip" && st.is_strip_adapter);
+        // Preview: the survey of the whole strip
+        std::string pv = tmp("strip-preview.png");
+        cs_scan_request r{};
+        r.preview = 1;
+        r.film = 0;
+        r.autofocus = -1;
+        r.strip_preview = 1;
+        r.out_path = pv.c_str();
+        cs_scan_result res;
+        CHECK(cs_scan(&c, &r, nullptr, nullptr, &res) == CS_OK);
+        CHECK(std::string(res.show_path) == tmp("strip-preview_survey.png"));
+        CHECK(std::string(res.files) == tmp("strip-preview_survey.png") + "\n");
+        // Scan picture 3 (windows 3 and 4) at 580 dpi: its height is the picture plus the margins
+        std::string out = tmp("strip.tif");
+        r = cs_scan_request{};
+        r.dpi = 580;
+        r.film = -1;
+        r.autofocus = -1;
+        r.pictures = "3";
+        r.out_path = out.c_str();
+        CHECK(cs_scan(&c, &r, nullptr, nullptr, &res) == CS_OK);
+        std::string files = res.files;
+        CHECK(files.find("strip_3.tif") != std::string::npos && files.find("strip_1.tif") == std::string::npos);
+        CHECK(std::string(res.film) == "colour");
+        Image pic = read_tiff(path_stem(out) + "_3.tif");
+        int pitch = 5, margin = int(std::nearbyint(0.5 / (25.4 / 2900)));
+        int expect = (m.picture + 2 * margin) / pitch;
+        CHECK(std::abs(pic.h - expect) <= 2 && pic.w >= 575);
+        if (std::abs(pic.h - expect) > 2) std::printf("    picture 3: %d rows, expected %d\n", pic.h, expect);
     });
 
     std::printf("\n%d of %d tests passed\n", g_run - g_failed, g_run);

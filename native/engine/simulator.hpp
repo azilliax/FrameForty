@@ -1,8 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-only
 // A simulated LS-40 that speaks the USB framing, for testing without hardware. A port of
 // coolscan/simulator.py: strict (an out-of-sequence transfer throws), and its synthetic
-// slide is the same as the Python one, so the two engines can be compared byte for byte.
-// The SA-21 strip model isn't ported yet.
+// slide and strip are the same as the Python ones, so the two engines can be compared.
 #pragma once
 
 #include <array>
@@ -18,6 +17,49 @@ struct SimulatorError : std::logic_error {
     using std::logic_error::logic_error;
 };
 
+// numpy's default_rng(seed) (SeedSequence + PCG64), to draw the same random numbers as
+// the Python simulator.
+class NumpyRandom {
+public:
+    explicit NumpyRandom(uint32_t seed);
+    uint64_t next64();
+    double next_double();  // [0, 1)
+    double uniform(double lo, double hi) { return lo + (hi - lo) * next_double(); }
+
+private:
+    void step();
+    __uint128_t state_, inc_;
+};
+
+// A physical film strip in the SA-21 (port of StripModel in coolscan/simulator.py, which
+// documents the real measurements behind each number). Positions are scanner units along
+// the strip from the start of window 1.
+struct StripModel {
+    int lead_gate = 150, lead_clear = 100, picture = 4060, gap = 170, n_pictures = 4;
+    int last_picture = 4010;  // 0 = like the others
+    int trail_clear = 100, overlap12 = 134;
+    std::vector<int> window_gaps{-23, -12, 69, 0};
+    std::vector<int> x_offsets{0, -5, -7, -10, -10, -10};
+    double end_falloff = 0.0006;
+    int width_units = 2900;
+    bool mono = false;
+    int slot_extra = 81;
+
+    // "key=value,..." (lists as a:b:c), as the CLIs' hidden --sim-strip-opts takes.
+    static StripModel parse(const std::string& opts);
+    int film_end() const;
+    std::vector<std::pair<int, int>> picture_spans() const;
+    int window_start(int k, int height) const;
+    int x_offset(int k) const;
+    double detail(double p, double xu) const;
+    double value(double p, double x, int color) const;  // linear transmission
+
+private:
+    static constexpr int DETAIL_GRID = 30;
+    mutable std::vector<double> grid_;
+    mutable int gh_ = 0, gw_ = 0;
+};
+
 struct SimOptions {
     bool film = true;
     int n_frames = 1;
@@ -28,6 +70,7 @@ struct SimOptions {
     bool past_end_black = false;      // false: "no film" after SCAN (real LS-40 + SA-21), true: black image
     std::optional<size_t> burst;      // max bytes per USB read of image data (real firmware: 4094)
     std::string adapter;              // "" = "6Strip" if n_frames > 1, else "Mount"
+    std::optional<StripModel> strip;  // physical strip in the SA-21 (overrides film_frames)
 };
 
 class SimulatedLS40 : public Transport {

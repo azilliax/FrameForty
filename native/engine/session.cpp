@@ -137,6 +137,13 @@ Image read_scan(Coolscan& cs, ScanSettings& s, Geometry* g_out, const Progress& 
     return img;
 }
 
+void log_clipping(const Image& img) {
+    auto clip = clipped_fraction(img);
+    double mx = std::max({clip[0], clip[1], clip[2]});
+    logf(mx > 0.005 ? Level::Warning : Level::Info, "Clipped highlights: R %.2f%%, G %.2f%%, B %.2f%%%s",
+         100 * clip[0], 100 * clip[1], 100 * clip[2], mx > 0.005 ? " - consider a lower exposure" : "");
+}
+
 Image run_scan(Coolscan& cs, ScanSettings& s, const RunOptions& r, Geometry* g_out, const Progress& progress) {
     if (!s.preview) s.depth = r.depth == 8 ? 8 : cs.info.maxbits;
     if (r.meter && !s.ae && !s.aewb) {
@@ -150,10 +157,7 @@ Image run_scan(Coolscan& cs, ScanSettings& s, const RunOptions& r, Geometry* g_o
     if (cs.info.n_frames > 1 && looks_empty(img))
         logf(Level::Warning, "Frame %d is all black: probably no film there (past the end of the strip?). "
              "The scanner reported %d frame(s).", s.frame, cs.info.n_frames);
-    auto clip = clipped_fraction(img);
-    double mx = std::max({clip[0], clip[1], clip[2]});
-    logf(mx > 0.005 ? Level::Warning : Level::Info, "Clipped highlights: R %.2f%%, G %.2f%%, B %.2f%%%s",
-         100 * clip[0], 100 * clip[1], 100 * clip[2], mx > 0.005 ? " - consider a lower exposure" : "");
+    log_clipping(img);
     if (g_out) *g_out = g;
     return img;
 }
