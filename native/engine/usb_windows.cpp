@@ -106,10 +106,12 @@ std::wstring interface_path(const std::wstring& instance) {
 }
 
 const char* DRIVER_HELP =
-    "Windows needs its built-in WinUSB driver attached to the scanner (one time, no download): "
-    "open Device Manager, right-click the scanner (it may be under \"Other devices\" or \"Imaging devices\"), "
-    "choose Update driver > Browse my computer for drivers > Let me pick from a list of available drivers on my "
-    "computer > Universal Serial Bus devices > WinUsb Device, and confirm. Then try again.";
+    "Windows needs its built-in WinUSB driver attached to the scanner (one time, no download). "
+    "In FrameForty: Install Driver… (or Scanner > Install Scanner Driver…). On the command line, as administrator: "
+    "coolscan-native driver install. Or by hand: open Device Manager, right-click the scanner (it may be under "
+    "\"Other devices\" or \"Imaging devices\"), choose Update driver > Browse my computer for drivers > Let me pick "
+    "from a list of available drivers on my computer > Universal Serial Bus devices > WinUsb Device, and confirm. "
+    "Then try again.";
 
 class WinUsbTransport : public Transport {
 public:

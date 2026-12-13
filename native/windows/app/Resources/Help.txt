@@ -7,13 +7,10 @@ Getting started
 4. Insert a slide (MA-20) or a strip (SA-21), choose the film type and settings, then press Preview or Scan.
 
 Scanner driver
-Nikon makes no driver for current Windows, and FrameForty needs none of its own: it uses WinUSB, which is part of Windows. Attach it once:
-1. Open Device Manager (right-click Start > Device Manager).
-2. Under Other devices, right-click LS-40 ED and choose Update driver.
-3. Choose Browse my computer for drivers, then Let me pick from a list of available drivers on my computer.
-4. Choose Universal Serial Bus devices, then Next.
-5. Choose WinUsb Device on both sides, then Next, and Yes to the warning.
-The scanner then shows under Universal Serial Bus devices. If Check says the scanner has no driver or another driver, do these steps again.
+Nikon makes no driver for current Windows, and FrameForty needs none of its own: it uses WinUSB, which is part of Windows. Nothing is downloaded. It has to be attached to the scanner once:
+- When the scanner has no driver, Device Status says so and shows Install Driver…. Press it and say Yes at Windows' administrator prompt. Scanner > Install Scanner Driver… does the same.
+- Scanner > Remove Scanner Driver… takes it off again, for example before using other scanning software. Windows then lists the scanner under Other devices, without a driver, as it was before. FrameForty only removes the WinUSB driver; it leaves any other driver alone.
+To do it by hand instead, in Device Manager (right-click Start > Device Manager): under Other devices, right-click LS-40 ED, choose Update driver > Browse my computer for drivers > Let me pick from a list of available drivers on my computer > Universal Serial Bus devices > Next, choose WinUsb Device on both sides, then Next and Yes. To remove it by hand: right-click the scanner under Universal Serial Bus devices > Uninstall device, then Action > Scan for hardware changes.
 
 Film
 Auto detects slides, colour negatives and black-and-white negatives from the scan. Choose Slide or Negative to override it.

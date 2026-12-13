@@ -81,6 +81,45 @@ namespace FrameForty
         [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
         static extern int cs_process(ref ProcessRequest r, ProgressFn progress, IntPtr ctx, IntPtr result);
 
+        public const int DRIVER_NO_DEVICE = 0, DRIVER_NONE = 1, DRIVER_WINUSB = 2, DRIVER_OTHER = 3, DRIVER_NOT_NEEDED = 4;
+
+        [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
+        static extern int cs_driver_status(byte[] text, int textLen);
+        [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
+        static extern int cs_is_elevated();
+        [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
+        static extern int cs_driver_install(byte[] message, int messageLen);
+        [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
+        static extern int cs_driver_remove(byte[] message, int messageLen);
+
+        /// One of DRIVER_*, or < 0 if USB couldn't be queried; `text` is one line for people.
+        public static int DriverStatus(out string text)
+        {
+            var b = new byte[512];
+            int rc = cs_driver_status(b, b.Length);
+            text = FromUtf8(b);
+            return rc;
+        }
+
+        public static bool IsElevated() { return cs_is_elevated() != 0; }
+
+        /// OK, NOT_FOUND or ERROR; `message` says what was done or what went wrong.
+        public static int DriverInstall(out string message)
+        {
+            var b = new byte[1024];
+            int rc = cs_driver_install(b, b.Length);
+            message = FromUtf8(b);
+            return rc;
+        }
+
+        public static int DriverRemove(out string message)
+        {
+            var b = new byte[1024];
+            int rc = cs_driver_remove(b, b.Length);
+            message = FromUtf8(b);
+            return rc;
+        }
+
         // ------------------------------------------------------------------ results
 
         public sealed class Status

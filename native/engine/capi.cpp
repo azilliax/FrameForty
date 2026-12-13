@@ -5,6 +5,9 @@
 #include <cstring>
 
 #include "awake.hpp"
+#ifdef _WIN32
+#include "driver.hpp"
+#endif
 #include "jobs.hpp"
 #include "process.hpp"
 
@@ -182,5 +185,61 @@ int cs_process(const cs_process_request* r, cs_progress_fn progress, void* ctx, 
         copy(out->files, sizeof out->files, list);
     });
 }
+
+#ifdef _WIN32
+
+int cs_driver_status(char* text, int text_len) {
+    try {
+        DriverStatus s = driver_status();
+        copy(text, text_len, s.describe());
+        switch (s.state) {
+        case DriverState::NoDevice: return CS_DRIVER_NO_DEVICE;
+        case DriverState::None: return CS_DRIVER_NONE;
+        case DriverState::WinUsb: return CS_DRIVER_WINUSB;
+        case DriverState::Other: return CS_DRIVER_OTHER;
+        }
+        return CS_DRIVER_NO_DEVICE;
+    } catch (const std::exception& e) {
+        copy(text, text_len, e.what());
+        return -1;
+    }
+}
+
+int cs_is_elevated(void) { return is_elevated() ? 1 : 0; }
+
+int cs_driver_install(char* message, int message_len) {
+    std::string done;
+    int rc = guarded(message, message_len, [&] { done = install_driver(); });
+    if (rc == CS_OK) copy(message, message_len, done);
+    return rc;
+}
+
+int cs_driver_remove(char* message, int message_len) {
+    std::string done;
+    int rc = guarded(message, message_len, [&] { done = remove_driver(); });
+    if (rc == CS_OK) copy(message, message_len, done);
+    return rc;
+}
+
+#else  // macOS: the scanner needs no driver
+
+int cs_driver_status(char* text, int text_len) {
+    copy(text, text_len, "No driver needed on this system.");
+    return CS_DRIVER_NOT_NEEDED;
+}
+
+int cs_is_elevated(void) { return 0; }
+
+int cs_driver_install(char* message, int message_len) {
+    copy(message, message_len, "No driver needed on this system.");
+    return CS_OK;
+}
+
+int cs_driver_remove(char* message, int message_len) {
+    copy(message, message_len, "No driver needed on this system.");
+    return CS_OK;
+}
+
+#endif
 
 }  // extern "C"

@@ -7,7 +7,9 @@
 //   COOLSCAN_SNAPSHOT_SHOW     log,recent: open those panes
 //   COOLSCAN_SNAPSHOT_SIMULATE 1: the simulated scanner; "strip": with the SA-21 strip
 //   COOLSCAN_SNAPSHOT_FOLDER   scans go here instead of the saved folder
-//   COOLSCAN_SNAPSHOT_RUN      preview or scan: run it (after Check) before the snapshot
+//   COOLSCAN_SNAPSHOT_RUN      preview, scan, driver-install or driver-remove: run it (after
+//                              Check) before the snapshot (the driver ones change the real
+//                              scanner's driver, through the administrator prompt)
 // None of these change the saved settings. Alerts go to the log instead.
 using System;
 using System.IO;
@@ -58,6 +60,16 @@ namespace FrameForty
                 (run == "preview" ? model.PreviewCommand : model.ScanCommand).Execute(null);
                 Note(model, run + " started");
                 await Task.Delay(300);
+                await Idle(model);
+                Note(model, run + " done");
+            }
+            else if (run == "driver-install" || run == "driver-remove")
+            {
+                model.ChangeDriver(run == "driver-install");  // the check after it runs too
+                Note(model, run + " started");
+                await Task.Delay(300);
+                await Idle(model);
+                await Task.Delay(500);
                 await Idle(model);
                 Note(model, run + " done");
             }

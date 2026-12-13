@@ -95,6 +95,18 @@ typedef struct {
 
 CS_API int cs_process(const cs_process_request* r, cs_progress_fn progress, void* ctx, cs_scan_result* out);
 
+/* Windows: the scanner's driver (Windows' own WinUSB, see driver.hpp). macOS needs none:
+ * there status is CS_DRIVER_NOT_NEEDED and install / remove do nothing. */
+enum { CS_DRIVER_NO_DEVICE = 0, CS_DRIVER_NONE = 1, CS_DRIVER_WINUSB = 2, CS_DRIVER_OTHER = 3, CS_DRIVER_NOT_NEEDED = 4 };
+/* One of CS_DRIVER_*; `text` gets one line for people. < 0 on error (text: the error). */
+CS_API int cs_driver_status(char* text, int text_len);
+/* 1 when this process runs with administrator rights (install / remove need them). */
+CS_API int cs_is_elevated(void);
+/* CS_OK (message: what was done, or that nothing needed doing), CS_NOT_FOUND or CS_ERROR
+ * (message: the error). Administrator rights needed. */
+CS_API int cs_driver_install(char* message, int message_len);
+CS_API int cs_driver_remove(char* message, int message_len);
+
 #ifdef __cplusplus
 }
 #endif

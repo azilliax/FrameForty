@@ -60,6 +60,9 @@
                 <Separator />
                 <MenuItem Header="C_ancel" InputGestureText="Esc" Command="{Binding CancelCommand}" />
                 <Separator />
+                <MenuItem Header="_Install Scanner Driver…" Click="InstallDriver_Click" IsEnabled="{Binding NotBusy}" />
+                <MenuItem Header="_Remove Scanner Driver…" Click="RemoveDriver_Click" IsEnabled="{Binding NotBusy}" />
+                <Separator />
                 <MenuItem Header="Use Si_mulated Scanner" IsCheckable="True" IsChecked="{Binding Simulate}" />
                 <MenuItem Header="Simulated Strip _Adapter (SA-21)" IsCheckable="True" IsChecked="{Binding SimulateStrip}"
                           IsEnabled="{Binding Simulate}" />
@@ -105,6 +108,10 @@
                                     <Button Content="Load" Command="{Binding LoadCommand}" Margin="0,0,6,0" />
                                     <Button Content="Eject" Command="{Binding EjectCommand}" />
                                 </StackPanel>
+                                <Button Content="Install Driver…" Click="InstallDriver_Click" HorizontalAlignment="Left"
+                                        Margin="0,8,0,0" IsEnabled="{Binding NotBusy}"
+                                        ToolTip="Attach Windows' own WinUSB driver to the scanner (administrator prompt)"
+                                        Visibility="{Binding DriverNeeded, Converter={StaticResource VisibleWhen}}" />
                                 <TextBlock Text="Simulated scanner" Foreground="DarkOrange" Margin="0,8,0,0"
                                            Visibility="{Binding Simulate, Converter={StaticResource VisibleWhen}}" />
                             </StackPanel>

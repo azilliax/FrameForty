@@ -319,21 +319,72 @@ namespace FrameForty
             Check();
         }
 
-        public void Check()
+        public void Check() { Check(true); }
+
+        /// `alertDriver`: say so in an alert when the scanner needs its driver (not right after
+        /// removing it on purpose).
+        void Check(bool alertDriver)
         {
             var conn = Connection;
             Run("Check", j =>
             {
                 Engine.Status st;
                 int rc = Engine.Check(conn, out st);
+                // Couldn't open it: is it there but without WinUSB?
+                string driverText = "";
+                int driver = rc != Engine.OK && conn.simulate == 0 ? Engine.DriverStatus(out driverText) : -1;
                 ui.BeginInvoke(new Action(() =>
                 {
+                    DriverNeeded = driver == Engine.DRIVER_NONE || driver == Engine.DRIVER_OTHER;
                     if (rc == Engine.OK) StatusText = Describe(st);
+                    else if (DriverNeeded)
+                    {
+                        StatusText = "Scanner found, but it needs its driver.";
+                        Append(Engine.LOG_WARNING, driverText);
+                        if (alertDriver)
+                            ShowError("Windows needs its own WinUSB driver attached to the scanner, once. Press Install "
+                                      + "Driver… and confirm the administrator prompt.", "Scanner Driver Needed");
+                    }
                     else
                     {
                         StatusText = rc == Engine.NOT_FOUND ? "Scanner not found." : "Couldn't connect to the scanner.";
                         Failed(rc, st.Error);
                     }
+                }));
+            });
+        }
+
+        bool driverNeeded;
+        /// The scanner is on USB but has no WinUSB driver: the sidebar offers Install Driver….
+        public bool DriverNeeded { get { return driverNeeded; } private set { SetField(ref driverNeeded, value); } }
+
+        /// (title, message) for an information alert.
+        public event Action<string, string> NoticeRaised;
+
+        /// Installs or removes the scanner's WinUSB driver through an administrator prompt
+        /// (DriverHelper), then checks the scanner again.
+        public void ChangeDriver(bool install)
+        {
+            Run(install ? "Install Driver" : "Remove Driver", j =>
+            {
+                string message;
+                int rc = DriverHelper.Run(install ? "install" : "remove", out message);
+                ui.BeginInvoke(new Action(() =>
+                {
+                    Append(rc == Engine.OK ? Engine.LOG_INFO : rc == DriverHelper.DECLINED ? Engine.LOG_WARNING : Engine.LOG_ERROR,
+                           message);
+                    if (rc == Engine.OK)
+                    {
+                        var h = NoticeRaised;
+                        if (h != null) h(install ? "Scanner Driver Installed" : "Scanner Driver Removed", message);
+                    }
+                    else if (rc == Engine.NOT_FOUND)
+                        ShowError("Connect the scanner, switch it on and wait about 30 seconds, then try again.",
+                                  "Scanner Not Found");
+                    else if (rc != DriverHelper.DECLINED)
+                        ShowError(message, install ? "Couldn't Install the Driver" : "Couldn't Remove the Driver");
+                    // after the job ends, look again
+                    ui.BeginInvoke(new Action(() => Check(install)), DispatcherPriority.Background);
                 }));
             });
         }

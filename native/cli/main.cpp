@@ -18,6 +18,9 @@
 #pragma comment(lib, "shell32.lib")
 #endif
 
+#ifdef _WIN32
+#include "../engine/driver.hpp"
+#endif
 #include "../engine/fileio.hpp"
 #include "../engine/awake.hpp"
 #include "../engine/jobs.hpp"
@@ -41,7 +44,8 @@ struct Args {
 
 const char* USAGE =
     "usage: coolscan-native COMMAND [options]\n"
-    "commands: devices, probe, preview, scan, strip, process, eject, load, reset\n"
+    "commands: devices, probe, preview, scan, strip, process, eject, load, reset,\n"
+    "          driver status|install|remove (Windows: the scanner's WinUSB driver; administrator)\n"
     "common: --simulate [--sim-frames N] [--sim-no-film] [--sim-brightness X], -v, --trace,\n"
     "        --read-kb KB, --frame-offset UNITS\n"
     "preview/scan: -o FILE, --dpi N, --frame N, --frame-shift MM, --negative | --positive,\n"
@@ -204,6 +208,34 @@ int cmd_probe(const Args& a) {
     return 0;
 }
 
+// Windows: the scanner's WinUSB driver (driver.hpp). install / remove need an
+// administrator prompt.
+int cmd_driver(const Args& a) {
+#ifdef _WIN32
+    std::string what = a.positional.empty() ? "status" : a.positional[0];
+    if (what == "status") {
+        DriverStatus s = driver_status();
+        std::printf("%s\n", s.describe().c_str());
+        return s.state == DriverState::WinUsb ? 0 : 1;
+    }
+    if (what == "install" || what == "remove") {
+        if (!is_elevated()) {
+            std::fprintf(stderr, "Error: %s the scanner driver needs administrator rights: run this from a "
+                                 "Command Prompt opened with \"Run as administrator\".\n",
+                         what == "install" ? "Installing" : "Removing");
+            return 1;
+        }
+        std::printf("%s\n", (what == "install" ? install_driver() : remove_driver()).c_str());
+        return 0;
+    }
+    throw std::invalid_argument("driver: status, install or remove");
+#else
+    (void)a;
+    std::printf("No driver needed on this system.\n");
+    return 0;
+#endif
+}
+
 int cmd_simple(const Args& a, const std::string& action) {
     auto cs = open_scanner(open_options(a));
     if (action == "eject") cs->eject();
@@ -238,6 +270,7 @@ int main(int argc, char** argv) {
         Args a = parse(argc, argv);
         if (a.has("--verbose")) set_log_level(Level::Debug);
         if (a.command == "devices") return cmd_devices();
+        if (a.command == "driver") return cmd_driver(a);
         if (a.command == "probe") return cmd_probe(a);
         if (a.command == "preview") { run_preview(open_options(a), job_from_args(a, true)); return 0; }
         if (a.command == "process") return cmd_process(a);

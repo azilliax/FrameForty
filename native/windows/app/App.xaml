@@ -1,9 +1,10 @@
-<!-- SPDX-License-Identifier: GPL-2.0-only -->
+<!-- SPDX-License-Identifier: GPL-2.0-only
+     No StartupUri: App.OnStartup opens the window, unless the app was started as the
+     administrator helper that installs or removes the scanner driver. -->
 <Application x:Class="FrameForty.App"
              xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-             xmlns:local="clr-namespace:FrameForty"
-             StartupUri="MainWindow.xaml">
+             xmlns:local="clr-namespace:FrameForty">
     <Application.Resources>
         <local:VisibleWhen x:Key="VisibleWhen" />
         <local:EqualsParameter x:Key="EqualsParameter" />

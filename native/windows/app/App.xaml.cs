@@ -22,6 +22,19 @@ namespace FrameForty
             }
             DispatcherUnhandledException += OnUnhandled;
             base.OnStartup(e);
+
+            // FrameForty.exe --driver install|remove --result FILE: the administrator helper
+            // (DriverHelper.Run starts it elevated). No window: do the job, write the message
+            // to FILE, exit with the engine's code.
+            if (e.Args.Length >= 2 && e.Args[0] == "--driver")
+            {
+                ShutdownMode = ShutdownMode.OnExplicitShutdown;
+                Shutdown(DriverHelper.RunElevated(e.Args));
+                return;
+            }
+            var main = new MainWindow();
+            MainWindow = main;
+            main.Show();
         }
 
         /// The whole exception goes to %LOCALAPPDATA%\FrameForty\error.log (inner exceptions

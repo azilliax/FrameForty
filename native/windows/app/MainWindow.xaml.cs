@@ -29,6 +29,11 @@ namespace FrameForty
             // the change is through, and once per burst of lines.
             ((INotifyCollectionChanged)model.Log).CollectionChanged += (s, e) => ScrollLogSoon();
             LogList.IsVisibleChanged += (s, e) => ScrollLogSoon();
+            model.NoticeRaised += (title, message) =>
+            {
+                if (Snapshot.Requested) model.LogError(title + ": " + message);
+                else MessageBox.Show(this, message, title, MessageBoxButton.OK, MessageBoxImage.Information);
+            };
             if (Snapshot.Requested) Snapshot.Prepare(this, model);
             ContentRendered += (s, e) =>
             {
@@ -99,6 +104,21 @@ namespace FrameForty
         {
             string picked = FolderPicker.Pick(this, "Choose the folder for scans", model.Folder);
             if (picked != null) model.Folder = picked;
+        }
+
+        // Install: Windows' administrator prompt is the confirmation. Remove asks first, as the
+        // scanner can't be used without the driver.
+        void InstallDriver_Click(object sender, RoutedEventArgs e) { model.ChangeDriver(true); }
+
+        void RemoveDriver_Click(object sender, RoutedEventArgs e)
+        {
+            var answer = MessageBox.Show(this,
+                "Remove the WinUSB driver from the scanner?\n\n" +
+                "FrameForty can't use the scanner without it. Windows will list the scanner under Other devices, " +
+                "without a driver, as it was before the driver was installed. You can install it again at any time " +
+                "(Scanner > Install Scanner Driver…).\n\nWindows will ask for administrator permission.",
+                "Remove Scanner Driver", MessageBoxButton.YesNo, MessageBoxImage.Question, MessageBoxResult.No);
+            if (answer == MessageBoxResult.Yes) model.ChangeDriver(false);
         }
 
         void ShowHelp() { TextWindows.ShowHelp(this); }
