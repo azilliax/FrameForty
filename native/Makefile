@@ -9,9 +9,9 @@ CXXFLAGS ?= -std=c++17 -O2 -Wall -Wextra -Wno-unused-parameter
 ARCHFLAGS = -arch arm64 -mmacosx-version-min=13.0
 BUILD    := build
 
-ENGINE_SRC := $(wildcard engine/*.cpp)
+ENGINE_SRC := $(filter-out %_windows.cpp,$(wildcard engine/*.cpp))  # Windows: windows/build.cmd
 ENGINE_OBJ := $(ENGINE_SRC:engine/%.cpp=$(BUILD)/engine/%.o)
-LIBS       := -framework IOKit -framework CoreFoundation -lz
+LIBS       := -framework IOKit -framework CoreFoundation
 
 APP      := $(BUILD)/FrameForty.app
 SWIFTC   ?= swiftc

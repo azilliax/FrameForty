@@ -3,6 +3,8 @@
 
 #include <chrono>
 #include <cstdio>
+#include <cstring>
+#include <filesystem>
 #include <mutex>
 #include <thread>
 
@@ -23,6 +25,20 @@ std::string vstrf(const char* fmt, va_list ap) {
     return s;
 }
 }  // namespace
+
+std::FILE* open_file(const std::string& path, const char* mode) {
+#ifdef _WIN32
+    std::wstring wmode(mode, mode + std::strlen(mode));
+    return _wfopen(std::filesystem::u8path(path).c_str(), wmode.c_str());
+#else
+    return std::fopen(path.c_str(), mode);
+#endif
+}
+
+bool file_exists(const std::string& path) {
+    std::error_code ec;
+    return std::filesystem::exists(std::filesystem::u8path(path), ec);
+}
 
 void set_log_sink(LogSink sink) {
     std::lock_guard<std::mutex> lk(g_log_mutex);

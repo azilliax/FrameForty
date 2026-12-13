@@ -9,7 +9,11 @@
 namespace cs {
 
 std::string path_stem(const std::string& path) {
+#ifdef _WIN32
+    size_t dot = path.find_last_of('.'), slash = path.find_last_of("/\\");
+#else
     size_t dot = path.find_last_of('.'), slash = path.find_last_of('/');
+#endif
     return dot == std::string::npos || (slash != std::string::npos && dot < slash) ? path : path.substr(0, dot);
 }
 

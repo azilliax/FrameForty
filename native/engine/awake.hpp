@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: GPL-2.0-only
 // Keeps the computer from idle-sleeping while a long job runs (port of coolscan/awake.py).
 // Real 2026-12-12: macOS slept 27 minutes in the middle of a strip scan. macOS: an IOKit
-// power assertion (released with the object, or by the system if the process dies).
+// power assertion; Windows: a power request (each released with the object, or by the
+// system if the process dies).
 #pragma once
 
 #include <string>
@@ -16,7 +17,8 @@ public:
     KeepAwake& operator=(const KeepAwake&) = delete;
 
 private:
-    unsigned id_ = 0;
+    [[maybe_unused]] unsigned id_ = 0;         // macOS assertion
+    [[maybe_unused]] void* handle_ = nullptr;  // Windows power request
     bool held_ = false;
 };
 

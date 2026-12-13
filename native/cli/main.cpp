@@ -8,6 +8,16 @@
 #include <string>
 #include <vector>
 
+#ifdef _WIN32
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+// (windows.h first)
+#include <shellapi.h>
+#pragma comment(lib, "shell32.lib")
+#endif
+
 #include "../engine/fileio.hpp"
 #include "../engine/awake.hpp"
 #include "../engine/jobs.hpp"
@@ -206,6 +216,24 @@ int cmd_simple(const Args& a, const std::string& action) {
 }  // namespace
 
 int main(int argc, char** argv) {
+#ifdef _WIN32
+    // The engine works in UTF-8: take the arguments as Unicode (argv is in the ANSI code
+    // page, which can't hold every file name) and print UTF-8 to the console.
+    SetConsoleOutputCP(CP_UTF8);
+    std::vector<std::string> utf8_args;
+    std::vector<char*> utf8_argv;
+    if (wchar_t** wargv = CommandLineToArgvW(GetCommandLineW(), &argc)) {
+        for (int i = 0; i < argc; i++) {
+            int n = WideCharToMultiByte(CP_UTF8, 0, wargv[i], -1, nullptr, 0, nullptr, nullptr);
+            std::string s8(size_t(n > 0 ? n - 1 : 0), '\0');
+            if (n > 1) WideCharToMultiByte(CP_UTF8, 0, wargv[i], -1, &s8[0], n, nullptr, nullptr);
+            utf8_args.push_back(s8);
+        }
+        LocalFree(wargv);
+        for (auto& s8 : utf8_args) utf8_argv.push_back(&s8[0]);
+        argv = utf8_argv.data();
+    }
+#endif
     try {
         Args a = parse(argc, argv);
         if (a.has("--verbose")) set_log_level(Level::Debug);

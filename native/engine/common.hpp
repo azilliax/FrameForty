@@ -4,10 +4,18 @@
 
 #include <cstdarg>
 #include <cstdint>
+#include <cstdio>
 #include <functional>
 #include <stdexcept>
 #include <string>
 #include <vector>
+
+// printf-style format checking where the compiler offers it (not MSVC).
+#if defined(__GNUC__) || defined(__clang__)
+#define CS_PRINTF(fmt, args) __attribute__((format(printf, fmt, args)))
+#else
+#define CS_PRINTF(fmt, args)
+#endif
 
 namespace cs {
 
@@ -20,10 +28,15 @@ using LogSink = std::function<void(Level, const std::string&)>;
 void set_log_sink(LogSink sink);
 void set_log_level(Level min);  // messages below this are dropped (default Info)
 bool log_enabled(Level lvl);
-void logf(Level lvl, const char* fmt, ...) __attribute__((format(printf, 2, 3)));
-std::string strf(const char* fmt, ...) __attribute__((format(printf, 1, 2)));
+void logf(Level lvl, const char* fmt, ...) CS_PRINTF(2, 3);
+std::string strf(const char* fmt, ...) CS_PRINTF(1, 2);
 std::string hex(const uint8_t* p, size_t n, size_t limit = 64);
 inline std::string hex(const Bytes& b, size_t limit = 64) { return hex(b.data(), b.size(), limit); }
+
+// Paths are UTF-8 everywhere in the engine. These open and test them so that names with
+// non-ASCII characters also work on Windows (where fopen takes the ANSI code page).
+std::FILE* open_file(const std::string& path, const char* mode);  // nullptr on failure, errno set
+bool file_exists(const std::string& path);
 
 // Progress and cancellation for long jobs (scans, processing). `fraction` is 0..1, or < 0
 // when unknown. Return false to ask the job to stop at the next safe point.

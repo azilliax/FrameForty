@@ -1,10 +1,18 @@
 /* SPDX-License-Identifier: GPL-2.0-only
- * The engine's C interface, used by the SwiftUI app on macOS (and later the Windows app).
+ * The engine's C interface, used by the SwiftUI app on macOS and, from the engine DLL
+ * (frameforty-engine.dll), by the WPF app on Windows.
  * Every call opens the scanner, does its job and closes it again. Calls block: run them
  * off the UI thread. Strings in results are UTF-8 and NUL-terminated.
  */
 #ifndef COOLSCAN_CAPI_H
 #define COOLSCAN_CAPI_H
+
+/* Windows: exported from the engine DLL (built with CS_BUILD_DLL). */
+#if defined(_WIN32) && defined(CS_BUILD_DLL)
+#define CS_API __declspec(dllexport)
+#else
+#define CS_API
+#endif
 
 #ifdef __cplusplus
 extern "C" {
@@ -15,8 +23,8 @@ enum { CS_DEBUG = 0, CS_INFO = 1, CS_WARNING = 2, CS_ERROR_LEVEL = 3 };
 
 /* Log messages from the engine (any thread). */
 typedef void (*cs_log_fn)(void* ctx, int level, const char* message);
-void cs_set_log_callback(cs_log_fn fn, void* ctx);
-void cs_set_verbose(int on);
+CS_API void cs_set_log_callback(cs_log_fn fn, void* ctx);
+CS_API void cs_set_verbose(int on);
 
 /* Progress of a job: stage ("Metering", "Scanning") and fraction 0..1 (< 0 unknown).
  * Return 0 to cancel: a scan then stops cleanly between reads. */
@@ -42,10 +50,10 @@ typedef struct {
     char error[512];
 } cs_status;
 
-int cs_list_devices(char* out, int out_len);  /* one line per scanner; returns the count, < 0 on error */
-int cs_check(const cs_connection* c, cs_status* out);
-int cs_eject(const cs_connection* c, char* error, int error_len);
-int cs_load(const cs_connection* c, char* error, int error_len);
+CS_API int cs_list_devices(char* out, int out_len);  /* one line per scanner; returns the count, < 0 on error */
+CS_API int cs_check(const cs_connection* c, cs_status* out);
+CS_API int cs_eject(const cs_connection* c, char* error, int error_len);
+CS_API int cs_load(const cs_connection* c, char* error, int error_len);
 
 typedef struct {
     int preview;          /* 1: quick 8-bit preview written as PNG */
@@ -71,7 +79,7 @@ typedef struct {
     char error[512];
 } cs_scan_result;
 
-int cs_scan(const cs_connection* c, const cs_scan_request* r, cs_progress_fn progress, void* ctx,
+CS_API int cs_scan(const cs_connection* c, const cs_scan_request* r, cs_progress_fn progress, void* ctx,
             cs_scan_result* out);
 
 /* Process a saved raw scan (NAME.tif, with NAME_ir.tif if present) into NAME_final.tif:
@@ -83,7 +91,7 @@ typedef struct {
     int proof;
 } cs_process_request;
 
-int cs_process(const cs_process_request* r, cs_progress_fn progress, void* ctx, cs_scan_result* out);
+CS_API int cs_process(const cs_process_request* r, cs_progress_fn progress, void* ctx, cs_scan_result* out);
 
 #ifdef __cplusplus
 }

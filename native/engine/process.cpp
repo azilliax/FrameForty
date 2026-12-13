@@ -1,8 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-only
 #include "process.hpp"
 
-#include <sys/stat.h>
-
 #include "color.hpp"
 #include "dust.hpp"
 #include "fileio.hpp"
@@ -16,10 +14,7 @@ const char* BW_DESC = "black-and-white negative film, uninverted";
 
 namespace {
 
-bool exists(const std::string& p) {
-    struct stat st;
-    return ::stat(p.c_str(), &st) == 0;
-}
+bool exists(const std::string& p) { return file_exists(p); }
 
 std::string extension(const std::string& path) {
     std::string stem = path_stem(path);

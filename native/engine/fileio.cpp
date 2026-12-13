@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: GPL-2.0-only
 #include "fileio.hpp"
 
-#include <zlib.h>
-
+#include <cerrno>
 #include <cstdio>
 #include <cstring>
-#include <fstream>
 #include <map>
+
+#include "deflate.hpp"
 #include <stdexcept>
 
 namespace cs {
@@ -15,7 +15,7 @@ namespace {
 
 struct File {
     FILE* f;
-    explicit File(const std::string& p, const char* mode) : f(std::fopen(p.c_str(), mode)) {
+    explicit File(const std::string& p, const char* mode) : f(open_file(p, mode)) {
         if (!f) throw std::runtime_error("Can't open " + p + ": " + std::strerror(errno));
     }
     ~File() { if (f) std::fclose(f); }
@@ -129,9 +129,13 @@ void write_tiff(const std::string& path, const Image& img, const TiffMeta& meta)
 }
 
 Image read_tiff(const std::string& path, TiffMeta* meta) {
-    std::ifstream in(path, std::ios::binary);
-    if (!in) throw std::runtime_error("Can't open " + path);
-    std::vector<uint8_t> d((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+    std::vector<uint8_t> d;
+    {
+        File in(path, "rb");
+        uint8_t buf[1 << 16];
+        size_t k;
+        while ((k = std::fread(buf, 1, sizeof buf, in.f)) > 0) d.insert(d.end(), buf, buf + k);
+    }
     if (d.size() < 8) throw std::runtime_error(path + ": not a TIFF");
     bool le = d[0] == 'I';
     if (!(d[0] == d[1] && (d[0] == 'I' || d[0] == 'M'))) throw std::runtime_error(path + ": not a TIFF");
@@ -209,10 +213,7 @@ void write_png(const std::string& path, const Image& img) {
         const uint16_t* p = &img.px[size_t(y) * img.w * img.c];
         for (size_t i = 0; i < size_t(img.w) * img.c; i++) raw.push_back(uint8_t(std::min<uint16_t>(p[i], 255)));
     }
-    uLongf zlen = compressBound(uLong(raw.size()));
-    Bytes z(zlen);
-    if (compress2(z.data(), &zlen, raw.data(), uLong(raw.size()), 6) != Z_OK) throw std::runtime_error("PNG: compression failed");
-    z.resize(zlen);
+    Bytes z = zlib_compress(raw.data(), raw.size());
     File f(path, "wb");
     const uint8_t sig[8] = {0x89, 'P', 'N', 'G', '\r', '\n', 0x1A, '\n'};
     f.put(sig, 8, path);
@@ -221,7 +222,7 @@ void write_png(const std::string& path, const Image& img) {
         put32(c, uint32_t(data.size()));
         c.insert(c.end(), type, type + 4);
         c.insert(c.end(), data.begin(), data.end());
-        uint32_t crc = uint32_t(crc32(0, c.data() + 4, uInt(c.size() - 4)));
+        uint32_t crc = crc32(c.data() + 4, c.size() - 4);
         put32(c, crc);
         f.put(c.data(), c.size(), path);
     };

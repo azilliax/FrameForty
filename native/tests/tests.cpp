@@ -4,10 +4,12 @@
 #include <cstdio>
 #include <functional>
 #include <string>
-#include <unistd.h>
+#include <chrono>
+#include <filesystem>
 #include <vector>
 
 #include "../engine/capi.h"
+#include "../engine/deflate.hpp"
 #include "../engine/fileio.hpp"
 #include "../engine/jobs.hpp"
 #include "../engine/simulator.hpp"
@@ -43,7 +45,11 @@ static std::unique_ptr<Coolscan> sim(SimOptions o = {}) {
     return open_scanner(oo);
 }
 
-static std::string tmp(const char* name) { return std::string("/tmp/coolscan-native-test-") + std::to_string(getpid()) + "-" + name; }
+// A file in the system's temporary folder, unique to this run.
+static std::string tmp(const char* name) {
+    static const std::string run = std::to_string(std::chrono::steady_clock::now().time_since_epoch().count() % 1000000007);
+    return (std::filesystem::temp_directory_path() / ("coolscan-native-test-" + run + "-" + name)).u8string();
+}
 
 int main() {
     set_log_level(Level::Warning);
@@ -273,6 +279,29 @@ int main() {
         int expect = (m.picture + 2 * margin) / pitch;
         CHECK(std::abs(pic.h - expect) <= 2 && pic.w >= 575);
         if (std::abs(pic.h - expect) > 2) std::printf("    picture 3: %d rows, expected %d\n", pic.h, expect);
+    });
+
+
+    test("compressor: CRC-32 and zlib streams for PNG", [](bool& ok) {
+        using namespace cs;
+        const uint8_t iend[4] = {'I', 'E', 'N', 'D'};
+        CHECK(crc32(iend, 4) == 0xAE426082u);  // every PNG's IEND chunk
+        const char* abc = "123456789";
+        CHECK(crc32(reinterpret_cast<const uint8_t*>(abc), 9) == 0xCBF43926u);  // the standard check value
+        // streams for an outside decoder: written here, checked by tests/test_native.py
+        std::vector<std::vector<uint8_t>> inputs = {{}, {42}, std::vector<uint8_t>(100000, 7)};
+        std::vector<uint8_t> mixed;
+        uint32_t x = 1;
+        for (int i = 0; i < 300000; i++) {
+            x = x * 1103515245u + 12345u;
+            mixed.push_back(i % 3 ? uint8_t(x >> 24) : uint8_t((i / 7) & 0xff));
+        }
+        inputs.push_back(mixed);
+        for (auto& in : inputs) {
+            auto z = zlib_compress(in.data(), in.size());
+            CHECK(z.size() >= 6 && z[0] == 0x78 && ((z[0] << 8) | z[1]) % 31 == 0);
+        }
+        CHECK(zlib_compress(inputs[2].data(), inputs[2].size()).size() < 1000);  // long runs shrink
     });
 
     std::printf("\n%d of %d tests passed\n", g_run - g_failed, g_run);
