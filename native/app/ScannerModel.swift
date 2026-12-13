@@ -162,10 +162,34 @@ final class ScannerModel: ObservableObject {
 
     func preview() { scan(preview: true) }
 
+    /// Previews (and a strip's survey) are only for looking at, so they don't go in the scans
+    /// folder, which holds only finished pictures (user's choice, 2026-12-13): they go to
+    /// ~/Library/Caches/FrameForty/Previews, and each preview replaces the last.
+    private static var previewFolder: URL {
+        FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first!
+            .appendingPathComponent("FrameForty/Previews", isDirectory: true)
+    }
+
+    private static func freshPreviewPath() throws -> String {
+        let fm = FileManager.default
+        let dir = previewFolder
+        try fm.createDirectory(at: dir, withIntermediateDirectories: true)
+        for name in (try? fm.contentsOfDirectory(atPath: dir.path)) ?? []
+        where name.hasPrefix("preview") && name.hasSuffix(".png") {
+            try? fm.removeItem(at: dir.appendingPathComponent(name))
+        }
+        return dir.appendingPathComponent("preview.png").path
+    }
+
     func scan(preview: Bool = false) {
-        let base = uniqueName(preview ? (cleanName.isEmpty ? "preview" : cleanName + "-preview")
-                                      : (cleanName.isEmpty ? defaultName() : cleanName))
-        let out = folder.appendingPathComponent(base + (preview ? ".png" : ".tif")).path
+        let out: String
+        do {
+            out = try preview ? Self.freshPreviewPath()
+                              : folder.appendingPathComponent(uniqueName(cleanName.isEmpty ? defaultName() : cleanName) + ".tif").path
+        } catch {
+            showError(error.localizedDescription)
+            return
+        }
         let conn = connection
         let filmCode: Int32 = film == .auto ? -1 : film == .negative ? 1 : 0
         let req = (preview: preview, dpi: preview ? 0 : dpi, film: preview && film == .auto ? 0 : filmCode,

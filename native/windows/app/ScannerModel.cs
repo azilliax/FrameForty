@@ -543,12 +543,15 @@ namespace FrameForty
             });
         }
 
-        /// Explorer with the shown picture selected, or the folder.
+        /// Explorer with the shown picture selected if it's one of the scans (a preview lives
+        /// elsewhere), or the scans folder.
         public void ShowInExplorer()
         {
             try
             {
-                if (shown != null && File.Exists(shown)) Process.Start("explorer.exe", "/select,\"" + shown + "\"");
+                bool inFolder = shown != null && string.Equals(Path.GetFullPath(Path.GetDirectoryName(shown)).TrimEnd('\\'),
+                                                               Path.GetFullPath(folder).TrimEnd('\\'), StringComparison.OrdinalIgnoreCase);
+                if (inFolder && File.Exists(shown)) Process.Start("explorer.exe", "/select,\"" + shown + "\"");
                 else Process.Start("explorer.exe", "\"" + folder + "\"");
             }
             catch (Exception e) { ShowError(e.Message); }

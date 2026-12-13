@@ -210,7 +210,15 @@ struct Sidebar: View {
                     Text("Saved in")
                     Spacer()
                     Button("Change…") { model.chooseFolder() }.disabled(model.busy)
-                    Button { NSWorkspace.shared.activateFileViewerSelecting([model.shown ?? model.folder]) } label: {
+                    Button {
+                        // the shown picture if it's one of the scans (a preview lives elsewhere), else the folder
+                        var target = model.folder
+                        if let s = model.shown,
+                           s.deletingLastPathComponent().standardizedFileURL == model.folder.standardizedFileURL {
+                            target = s
+                        }
+                        NSWorkspace.shared.activateFileViewerSelecting([target])
+                    } label: {
                         Image(systemName: "folder")
                     }
                     .help("Show in Finder")
