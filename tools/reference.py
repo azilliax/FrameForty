@@ -152,7 +152,15 @@ def check(only: str | None) -> int:
         if not os.path.exists(os.path.join(ROOT, rel)):
             print(f"{rel:32s} MISSING (scan not here)")
             continue
-        r = run(rel)
+        try:
+            r = run(rel)
+        except RuntimeError as e:
+            # A dust-cleaned file from the early Python tools (full2_clean.tif): `process`
+            # refuses finished pictures since 2026-12-12, so there's nothing to compare.
+            if "already a finished picture" not in str(e):
+                raise
+            print(f"{rel:32s} skipped (already a finished picture)")
+            continue
         old = np.load(os.path.join(REF, key(rel) + ".npz"))["thumb"]
         problems = []
         if r["film"] != ref["film"]:
