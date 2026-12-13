@@ -225,7 +225,7 @@ std::vector<UsbDevice> find_devices() {
 std::unique_ptr<Transport> open_usb(int timeout_ms, bool trace) {
     auto found = coolscans();
     if (found.empty())
-        throw TransportError("No Nikon Coolscan found on USB (looking for 04b0:4000/4001/4002). "
+        throw DeviceNotFound("No Nikon Coolscan found on USB (looking for 04b0:4000/4001/4002). "
                              "Check the cable and power. After power-on the scanner can take a while to appear.");
     const Found& f = found[0];
     if (lower(f.service) != L"winusb") {

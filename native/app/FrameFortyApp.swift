@@ -130,7 +130,7 @@ struct ContentView: View {
             model.checkOnLaunch()
             Snapshot.scheduleIfRequested()
         }
-        .alert("Something went wrong", isPresented: Binding(get: { model.lastError != nil },
+        .alert(model.errorTitle, isPresented: Binding(get: { model.lastError != nil },
                                                             set: { if !$0 { model.lastError = nil } })) {
             Button("OK", role: .cancel) {}
         } message: {

@@ -41,6 +41,10 @@ int guarded(char* error, int error_len, F f) {
     } catch (const Cancelled&) {
         copy(error, error_len, "Cancelled.");
         return CS_CANCELLED;
+    } catch (const DeviceNotFound& e) {
+        copy(error, error_len, e.what());
+        logf(Level::Info, "%s", e.what());
+        return CS_NOT_FOUND;
     } catch (const NoFilmError& e) {
         copy(error, error_len, std::string("No film: ") + e.what());
         return CS_NO_FILM;

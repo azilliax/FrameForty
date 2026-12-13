@@ -54,6 +54,7 @@ final class ScannerModel: ObservableObject {
     @Published var shown: URL?
     @Published var files: [URL] = []
     @Published var lastError: String?
+    @Published var errorTitle = "Something went wrong"
     @Published var showLog = false          // hidden at launch
     @Published var showThumbnails = false   // the strip of recent scans, hidden at launch
     private var launched = false
@@ -137,8 +138,8 @@ final class ScannerModel: ObservableObject {
                     self.statusText = self.describe(st)
                 } else {
                     self.status = nil
-                    self.statusText = Self.string(st.error)
-                    self.lastError = self.statusText
+                    self.statusText = rc == CS_NOT_FOUND ? "Scanner not found." : "Couldn't connect to the scanner."
+                    self.failed(rc, Self.string(st.error))
                 }
             }
         }
@@ -153,7 +154,7 @@ final class ScannerModel: ObservableObject {
             var err = [CChar](repeating: 0, count: 512)
             let rc = withUnsafePointer(to: conn) { f($0, &err, 512) }
             DispatchQueue.main.async {
-                if rc != CS_OK { self.lastError = String(cString: err) }
+                if rc != CS_OK { self.failed(rc, String(cString: err)) }
                 self.check()
             }
         }
@@ -236,7 +237,7 @@ final class ScannerModel: ObservableObject {
             if rc == CS_OK {
                 if !show.isEmpty { self.shown = URL(fileURLWithPath: show) }
             } else if rc != CS_CANCELLED {
-                self.lastError = err
+                self.failed(rc, err)
             }
         }
     }
@@ -329,11 +330,38 @@ final class ScannerModel: ObservableObject {
 
     // MARK: helpers
 
+    func showError(_ message: String, title: String = "Something went wrong") {
+        errorTitle = title
+        lastError = message
+    }
+
+    /// An engine call failed: a short message when there's simply no scanner on USB (the
+    /// engine's full text is in the log), the engine's own message otherwise.
+    func failed(_ rc: Int32, _ message: String) {
+        if rc == CS_NOT_FOUND {
+            statusText = "Scanner not found."
+            status = nil
+            showError("Connect the scanner, switch it on and wait about 30 seconds, then press Check.",
+                      title: "Scanner Not Found")
+        } else {
+            showError(message)
+        }
+    }
+
+    /// One short line, e.g. "LS-40 ED · SA-21 strip · film loaded"; firmware and focus go
+    /// to the log.
     private func describe(_ s: cs_status) -> String {
-        var parts = ["\(Self.string(s.scanner)) (firmware \(Self.string(s.firmware)))", Self.string(s.adapter)]
-        parts.append(s.film_loaded != 0 ? "film loaded" : "no film")
-        if s.focus >= 0 { parts.append("focus \(s.focus)") }
-        return parts.joined(separator: " · ")
+        let scanner = Self.string(s.scanner).replacingOccurrences(of: "Nikon ", with: "")
+        append(1, "\(Self.string(s.scanner)), firmware \(Self.string(s.firmware)); \(Self.string(s.adapter))"
+            + (s.focus >= 0 ? "; focus \(s.focus)" : ""))
+        var adapter: String
+        switch Self.string(s.adapter_name) {
+        case "Mount": adapter = "MA-20 slides"
+        case "6Strip": adapter = "SA-21 strip"
+        case "": adapter = "no adapter"
+        default: adapter = Self.string(s.adapter)
+        }
+        return [scanner, adapter, s.film_loaded != 0 ? "film loaded" : "no film"].joined(separator: " · ")
     }
 
     nonisolated static func string<T>(_ tuple: T) -> String {

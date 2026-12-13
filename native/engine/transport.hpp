@@ -17,6 +17,11 @@ struct TransportError : std::runtime_error {
     using std::runtime_error::runtime_error;
 };
 
+// No Coolscan on USB at all (switched off, unplugged, or still starting up).
+struct DeviceNotFound : TransportError {
+    using TransportError::TransportError;
+};
+
 class Transport {
 public:
     virtual ~Transport() = default;

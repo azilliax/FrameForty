@@ -18,7 +18,7 @@
 extern "C" {
 #endif
 
-enum { CS_OK = 0, CS_ERROR = 1, CS_CANCELLED = 2, CS_NO_FILM = 3 };
+enum { CS_OK = 0, CS_ERROR = 1, CS_CANCELLED = 2, CS_NO_FILM = 3, CS_NOT_FOUND = 4 /* no scanner on USB */ };
 enum { CS_DEBUG = 0, CS_INFO = 1, CS_WARNING = 2, CS_ERROR_LEVEL = 3 };
 
 /* Log messages from the engine (any thread). */
