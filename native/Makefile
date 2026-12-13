@@ -2,7 +2,7 @@
 # Tools only (clang++, swiftc; no Xcode, CMake or Homebrew).
 #   make          engine + coolscan-native
 #   make test     build and run the engine tests
-#   make dist     universal (Apple Silicon + Intel) app in a disk image: build/dist/
+#   make dist     the app in a disk image: build/dist/ (Apple Silicon; ARCHS="arm64 x86_64" adds Intel)
 #   make clean
 
 CXX      ?= clang++
@@ -62,13 +62,14 @@ icon:
 	done
 	iconutil -c icns $(BUILD)/AppIcon.iconset -o app/Resources/AppIcon.icns
 
-# Distribution: the app built for both arm64 and x86_64 (each engine object built twice,
+# Distribution: the app built for each of ARCHS (engine objects built per architecture,
 # joined with lipo), signed ad hoc, in a compressed disk image with an Applications link.
+# Apple Silicon only for now: the Intel build compiles but hasn't been run (2026-12-12).
 VERSION  := $(shell /usr/libexec/PlistBuddy -c "Print CFBundleShortVersionString" app/Info.plist)
 DIST     := $(BUILD)/dist
 DMG      := $(DIST)/FrameForty-$(VERSION).dmg
 DIST_APP := $(DIST)/stage/FrameForty.app
-ARCHS    := arm64 x86_64
+ARCHS    ?= arm64
 
 $(DIST)/%/libcoolscan.a: $(ENGINE_SRC) $(wildcard engine/*.hpp)
 	@mkdir -p $(DIST)/$*/obj
