@@ -18,7 +18,7 @@
 
 namespace cs {
 
-enum Status : unsigned { READY = 0, BUSY = 1, NO_DOCS = 2, PROCESSING = 4, ERROR = 8, REISSUE = 16 };
+enum Status : unsigned { READY = 0, BUSY = 1, NO_DOCS = 2, PROCESSING = 4, STATUS_ERROR = 8, REISSUE = 16 };
 
 enum class ScanType : uint8_t { Normal = 0x01, AE = 0x20, AEWB = 0x40 };
 

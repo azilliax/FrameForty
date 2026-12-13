@@ -26,9 +26,14 @@ public:
     double next_double();  // [0, 1)
     double uniform(double lo, double hi) { return lo + (hi - lo) * next_double(); }
 
+    // Unsigned 128-bit arithmetic modulo 2^128, written out because MSVC has no __uint128_t.
+    struct U128 {
+        uint64_t hi = 0, lo = 0;
+    };
+
 private:
     void step();
-    __uint128_t state_, inc_;
+    U128 state_, inc_;
 };
 
 // A physical film strip in the SA-21 (port of StripModel in coolscan/simulator.py, which

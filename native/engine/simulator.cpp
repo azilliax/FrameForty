@@ -329,6 +329,33 @@ Bytes SimulatedLS40::make_line() {
 
 // ---------------------------------------------------------------- numpy's random numbers
 
+namespace {
+
+using U128 = NumpyRandom::U128;
+
+U128 add128(U128 a, U128 b) {
+    U128 r;
+    r.lo = a.lo + b.lo;
+    r.hi = a.hi + b.hi + (r.lo < a.lo ? 1 : 0);
+    return r;
+}
+
+// The full 128-bit product of two 64-bit numbers, from 32-bit halves.
+U128 mul64(uint64_t a, uint64_t b) {
+    const uint64_t a0 = a & 0xffffffffu, a1 = a >> 32, b0 = b & 0xffffffffu, b1 = b >> 32;
+    const uint64_t p00 = a0 * b0, p01 = a0 * b1, p10 = a1 * b0, p11 = a1 * b1;
+    const uint64_t mid = (p00 >> 32) + (p01 & 0xffffffffu) + (p10 & 0xffffffffu);
+    return U128{p11 + (p01 >> 32) + (p10 >> 32) + (mid >> 32), (mid << 32) | (p00 & 0xffffffffu)};
+}
+
+U128 mul128(U128 a, U128 b) {  // modulo 2^128
+    U128 r = mul64(a.lo, b.lo);
+    r.hi += a.lo * b.hi + a.hi * b.lo;
+    return r;
+}
+
+}  // namespace
+
 NumpyRandom::NumpyRandom(uint32_t seed) {
     // SeedSequence(seed).generate_state(4, uint64), then PCG64's seeding
     const uint32_t INIT_A = 0x43b0d7e5, MULT_A = 0x931e8875, INIT_B = 0x8b51f9dd, MULT_B = 0x58f38ded;
@@ -362,24 +389,25 @@ NumpyRandom::NumpyRandom(uint32_t seed) {
     }
     uint64_t v64[4];
     for (int k = 0; k < 4; k++) v64[k] = uint64_t(w[2 * k]) | uint64_t(w[2 * k + 1]) << 32;
-    __uint128_t st = (__uint128_t(v64[0]) << 64) | v64[1], sq = (__uint128_t(v64[2]) << 64) | v64[3];
-    state_ = 0;
-    inc_ = (sq << 1) | 1;
+    const U128 st{v64[0], v64[1]};
+    const uint64_t sq_hi = v64[2], sq_lo = v64[3];
+    state_ = U128{};
+    inc_ = U128{(sq_hi << 1) | (sq_lo >> 63), (sq_lo << 1) | 1};
     step();
-    state_ += st;
+    state_ = add128(state_, st);
     step();
 }
 
 void NumpyRandom::step() {
-    const __uint128_t M = (__uint128_t(2549297995355413924ULL) << 64) | 4865540595714422341ULL;
-    state_ = state_ * M + inc_;
+    const U128 M{2549297995355413924ULL, 4865540595714422341ULL};
+    state_ = add128(mul128(state_, M), inc_);
 }
 
 uint64_t NumpyRandom::next64() {
     step();
-    uint64_t x = uint64_t(state_ >> 64) ^ uint64_t(state_);
-    unsigned rot = unsigned(state_ >> 122);
-    return (x >> rot) | (x << ((-rot) & 63));
+    uint64_t x = state_.hi ^ state_.lo;
+    unsigned rot = unsigned(state_.hi >> 58);
+    return (x >> rot) | (x << ((64 - rot) & 63));
 }
 
 double NumpyRandom::next_double() { return double(next64() >> 11) * (1.0 / 9007199254740992.0); }

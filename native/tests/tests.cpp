@@ -310,6 +310,17 @@ int main() {
         if (std::abs(pic.h - expect) > 2) std::printf("    picture 3: %d rows, expected %d\n", pic.h, expect);
     });
 
+    test("random numbers match numpy's default_rng", [](bool& ok) {
+        // numpy: np.random.default_rng(0).random(5); the 128-bit arithmetic is written
+        // out by hand (MSVC has no __uint128_t), so this pins it on every compiler.
+        NumpyRandom r(0);
+        const double want[5] = {0.63696169, 0.26978671, 0.04097352, 0.01652764, 0.81327024};
+        for (double w : want) {
+            double got = r.next_double();
+            CHECK(std::fabs(got - w) < 1e-8);
+            if (std::fabs(got - w) >= 1e-8) std::printf("    got %.17g, numpy %.8f\n", got, w);
+        }
+    });
 
     test("compressor: CRC-32 and zlib streams for PNG", [](bool& ok) {
         using namespace cs;

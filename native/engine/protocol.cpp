@@ -125,11 +125,11 @@ bool Coolscan::parse_sense(int key, int asc, int ascq, int info) {
     } else if (key == 0x02) {
         if (asc == 0x04) status = PROCESSING;
         else if (asc == 0x3A) status = NO_DOCS;
-        else { status = ERROR; ok = false; }
+        else { status = STATUS_ERROR; ok = false; }
     } else if (key == 0x09) {
         if (code == 0x09800600 || code == 0x09800601) status = REISSUE;
     } else {
-        status = ERROR;
+        status = STATUS_ERROR;
         ok = false;
     }
     if (key) logf(Level::Debug, "sense %02x-%02x-%02x-%02x -> status %u", key, asc, ascq, info, status);
