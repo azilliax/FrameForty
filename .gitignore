@@ -10,3 +10,14 @@ build/
 *.log
 .DS_Store
 native/build/
+
+# Real scans and scanner dumps from testing (large, and specific to one scanner)
+*.npz
+adapter_vpd/
+bw/
+bw_rev/
+reference/
+sa21_retest/
+sa21_stitch/
+scans/
+strip*/

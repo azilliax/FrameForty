@@ -1,19 +1,58 @@
-# coolscan-test
+# FrameForty
 
-A small command-line test app that runs a **Nikon Coolscan IV ED (LS-40)** directly over USB on **Windows 11** and **modern macOS** (Intel and Apple Silicon). It needs no Nikon software and no kernel driver.
+Software to run the **Nikon Coolscan IV ED (LS-40)** film scanner on current computers, with no Nikon software and no kernel driver. The app talks to the scanner over USB itself.
 
-It talks to the scanner through libusb. The command layer is a Python port of the open-source SANE `coolscan3` driver, so it should also work with the LS-50 and LS-5000, but it has only been tested against the LS-40.
+- **Slides** (MA-20 slide mount adapter) and **film strips** (SA-21 strip adapter: every picture scanned whole, even where it lies across two of the scanner's windows).
+- **Infrared dust removal** for slides and colour negatives; dust and scratch removal from the picture itself for black-and-white film, which blocks infrared.
+- **Colour and fade correction** for slides; **colour and black-and-white negative conversion**, with automatic detection of the film type.
+- Up to 2900 dpi, 16 bits per channel; the raw scan is always kept (`NAME.tif`) beside the finished picture (`NAME_final.tif`, sRGB).
 
-> **Status: proof of concept.** It has been tested end to end against the built-in scanner simulator, but **not yet against real hardware**. The steps below show you how to test it on the real scanner, and what to send back if something goes wrong.
+It has been used with a real LS-40 (firmware 1.05) on macOS on Apple Silicon: slides, strips of colour negatives and a strip of black-and-white negatives. The command layer is ported from SANE's `coolscan3` driver, so the LS-50 and LS-5000 may work too, but they haven't been tried.
+
+There are two parts:
+
+| | What | Runs on |
+|---|---|---|
+| **FrameForty app** (`native/`) | A native macOS app (SwiftUI) on a C++ engine | macOS 13 or newer, Apple Silicon |
+| **`coolscan` tools** (`coolscan/`) | The original Python command-line tools, plus a local web interface | macOS, Windows 11 |
+
+Both do the same scanning and processing; the app is 5–7 times faster at processing. A native Windows version is planned.
 
 ---
 
-## 0. Install
+## FrameForty (macOS app)
+
+### Build
+
+You need only Apple's Command Line Tools (no Xcode, Homebrew or other downloads). If you don't have them: `xcode-select --install`.
+
+```bash
+make -C native          # builds native/build/FrameForty.app and the coolscan-native command
+make -C native test     # engine tests
+```
+
+`native/build/FrameForty.app` is a single, self-contained app: drag it into Applications. It's signed for the Mac it was built on only; on another Mac, allow it once in System Settings › Privacy & Security.
+
+### Use
+
+1. Connect the scanner and switch it on (it takes about 30 seconds to get ready).
+2. Open FrameForty: it finds the scanner by itself and shows it under **Device Status**.
+3. Insert a slide or a strip, choose the settings and press **Preview** or **Scan**. With the strip adapter, Preview shows the whole strip with its pictures found, and Scan scans every picture (`NAME_1.tif`, `NAME_2.tif` …).
+
+Scans are saved in `~/Pictures/FrameForty` unless you choose another folder. **Help › FrameForty Help** explains the settings, the files and strip loading (emulsion side up, picture 1 end first). **Scanner › Use Simulated Scanner** runs the app without a scanner.
+
+The same engine has a command-line tool, `native/build/coolscan-native` (devices, probe, preview, scan, strip, process, eject, load, reset), with the same options as the Python `coolscan` command.
+
+---
+
+## `coolscan` tools (Python; macOS and Windows)
+
+### Install
 
 You need Python 3.9 or newer.
 
 * **Windows 11:** install Python from python.org and tick **"Add python.exe to PATH"**.
-* **macOS:** `brew install python`, or install Python from python.org.
+* **macOS:** use Apple's `/usr/bin/python3` or Python from python.org.
 
 From this folder, run:
 
@@ -24,7 +63,7 @@ python -m venv .venv
 pip install -r requirements.txt
 ```
 
-The `libusb-package` package includes the libusb library for Windows and macOS. On macOS you can also run `brew install libusb` if you prefer to use Homebrew's copy.
+The `libusb-package` package includes the libusb library for Windows and macOS.
 
 To check the install, run against the simulator (no scanner needed):
 
@@ -33,24 +72,9 @@ python -m coolscan probe --simulate
 python -m coolscan scan --simulate -o sim.tif --infrared --proof
 ```
 
-## 1. Check the hardware
-
-### macOS: check with SANE first
-
-macOS needs no driver, and SANE can confirm that the scanner, cable and libusb all work:
-
-```bash
-brew install sane-backends
-scanimage -L                      # should list something like: device `coolscan3:usb:libusb:020:004' is a Nikon LS-40 ED film scanner
-scanimage -d 'coolscan3:usb:libusb:020:004' -A          # list the options (use your device name)
-scanimage -d 'coolscan3:usb:libusb:020:004' --preview=yes --format=png -o sane_preview.png
-```
-
-If that works, the hardware is fine. **Quit `scanimage` (and VueScan, if you use it) before running this app**, because only one program can use the scanner at a time.
-
 ### Windows 11: install the WinUSB driver (one time)
 
-SANE doesn't run natively on Windows, so the app's own `devices` and `probe` commands are the hardware check there. Windows first needs the generic Microsoft WinUSB driver attached to the scanner:
+Windows first needs the generic Microsoft WinUSB driver attached to the scanner:
 
 1. Switch on the scanner and connect it.
 2. Download **Zadig** from https://zadig.akeo.ie and run it.
@@ -60,60 +84,40 @@ SANE doesn't run natively on Windows, so the app's own `devices` and `probe` com
 
 This replaces any Nikon Scan or VueScan driver that was attached to the scanner, so those programs won't see it while WinUSB is installed. To undo it: open Device Manager, right-click the scanner, choose **Uninstall device**, tick "Delete the driver software", then unplug the scanner and plug it back in.
 
-## 2. Test plan (run in order)
+### Use
 
-Add `--trace <file>.log` to any command to record every USB command and response. If anything fails, those logs are what I need to fix it.
+```bash
+python -m coolscan devices                      # is the scanner there?
+python -m coolscan probe                        # scanner, firmware, adapter, film
+python -m coolscan preview -o preview.png
+python -m coolscan scan -o slide.tif --dust --color
+python -m coolscan strip -o strip.tif           # every picture on an SA-21 strip
+python -m coolscan process slide.tif            # redo dust removal / colour on a saved scan
+python -m coolscan gui                          # the same in a local web page
+```
 
-| # | Command | What it proves |
-|---|---------|----------------|
-| 1 | `python -m coolscan devices` | The scanner is visible over USB and libusb works |
-| 2 | `python -m coolscan probe --trace probe.log` | The command framing works: the scanner identifies itself and reports its resolution, bit depth, scan area and focus range |
-| 3 | Insert a mounted slide (MA-20 adapter), then `python -m coolscan preview -o preview.png --trace preview.log` | A complete low-resolution 8-bit scan |
-| 4 | `python -m coolscan scan -o test.tif --dpi 1450 --proof --trace scan.log` | A 16-bit TIFF at half resolution, plus a quick-look PNG |
-| 5 | `python -m coolscan scan -o full.tif --infrared --proof --rotate 90` | Autofocus, full 2900 dpi, 16-bit, and the infrared channel (saved as `full_ir.tif`) |
-| 6 | `python -m coolscan eject` | Mechanical control |
+`python -m coolscan COMMAND --help` lists the options. Only one program can use the scanner at a time, so quit any other scanning software first. If a scan is interrupted, switch the scanner off and on before the next one.
 
-Optional extras:
-
-* **Colour negatives:** add `--negative`. The scanner inverts the image itself; the orange mask is not removed yet (that's later work).
-* **Exposure:** by default the app first runs a quick low-resolution scan to find the brightest part of the frame, then sets the exposure so those highlights sit just below clipping. It keeps the R:G:B balance. After every scan it prints how much of each channel clipped. `--no-meter` turns metering off. The scanner's own auto-exposure is still available with `--ae` or `--aewb`.
-* **Focus:** `scan` autofocuses by default; `--no-autofocus` leaves the lens where it is. `preview` doesn't autofocus unless you add `--autofocus`.
-* **Manual exposure:** `--exposure R G B`. The defaults are `1200 1200 1000`.
-* **Multi-sampling:** `--samples 4`.
-* **Strip adapter (SA-21):** `python -m coolscan strip -o roll.tif --negative` finds the pictures on the strip and writes each one whole as `roll_1.tif`, `roll_2.tif`, …, plus `roll_survey.png` showing what it found. The SA-21 scans in fixed windows that don't line up with the pictures, so each picture is scanned from two windows and joined. `--survey-only` just finds the pictures; `--pictures 2,3` scans only those. `scan --frame 2` still scans one raw window.
-* **Rotation:** the scanner reads across the film, so a landscape slide comes out on its side. `--rotate 90` turns it upright. Insert slides with the long side of the picture running along the slot. If a slide goes in turned 90°, you'll only see a band across the middle of the picture, with black above and below.
-
-## What to send back
-
-If a step fails, send:
-
-* the console output
-* the `--trace` log for that step
-* your OS version
-
-If a step works, a sentence on how the image looks also helps: framing, orientation, exposure, sharpness, and how long the scan took.
-
-## Known unknowns (the things real hardware will settle)
-
-* **Strip-adapter frame spacing:** SANE's frame-offset formula was verified only on the LS-30. On the LS-40, frames 2 and later with the SA-21 may land off-centre.
-* **Scan speed:** like SANE, the app reads one line per USB request and checks the scanner is ready before each one. That's safe, but probably slower than Nikon Scan. Batching several lines per request is the next optimisation once the basics work.
-* **Infrared channel:** on real slides the IR scan shows a faint ghost of the picture as well as the dust. That's normal: film dyes, especially Kodachrome's, absorb a little infrared, so separating dust from the ghost is the job of the cleaning step (step 5), not the scan.
-* **Odd-width 8-bit scans with multi-sampling:** this app handles the padding bytes slightly differently from SANE in this one case. It doesn't affect normal use.
+---
 
 ## Layout
 
 ```
-coolscan/transport.py  USB access via pyusb/libusb (device lookup, bulk endpoints, raw trace)
-coolscan/protocol.py   Coolscan command layer, ported from SANE coolscan3
-coolscan/imaging.py    line decoding (planar → RGB/IR), 16-bit scaling, TIFF/PNG output
-coolscan/strip.py      strip adapter: finds the pictures and joins scan windows
-coolscan/simulator.py  strict simulated LS-40 used by --simulate and the tests
-coolscan/cli.py        the `coolscan` command
-tests/                 pytest suite (runs against the simulator)
+native/engine/         C++ engine: USB (IOKit), protocol, simulator, scanning, strips, processing
+native/app/            the FrameForty app (SwiftUI); Resources/ holds the About and Help texts
+native/cli/            the coolscan-native command
+native/tests/          engine tests
+coolscan/              the Python tools: protocol.py (command layer), strip.py, dust.py, color.py,
+                       negative.py, marks.py, simulator.py (simulated LS-40), cli.py, gui.py
+tests/                 pytest suite (simulator), including native-against-Python comparisons
+tools/reference.py     checks processing against a set of real scans (kept outside the repository)
+CLAUDE.md              detailed development notes, including what was learned from the real hardware
 ```
 
-Run the tests with `pip install pytest && python -m pytest`.
+Run the Python tests with `pip install pytest && python -m pytest` (the native comparisons run when `native/build` exists).
 
 ## Licence
 
 GPL-2.0-only. The protocol layer is derived from SANE's `coolscan3.c` (© 2007-08 Tower Technologies / Alessandro Zummo, based on `coolscan2.c` by András Major, Ariel Garcia and Giuseppe Sacco), which is licensed under GPL version 2. See `LICENSE`.
+
+Nikon, Coolscan and the adapter names are trademarks of Nikon Corporation. FrameForty is not made or endorsed by Nikon; the names are used only to say which scanner it works with.
