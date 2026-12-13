@@ -50,4 +50,15 @@ test: $(BUILD)/engine-tests $(BUILD)/coolscan-native
 clean:
 	rm -rf $(BUILD)
 
-.PHONY: all app test clean
+# The app icon (drawn by app/icon/make_icon.swift; the .icns is kept in git, so this only
+# needs running after changing the drawing).
+icon:
+	@mkdir -p $(BUILD)/AppIcon.iconset
+	$(SWIFTC) -O app/icon/make_icon.swift -o $(BUILD)/make_icon
+	for s in 16 32 128 256 512; do \
+	  $(BUILD)/make_icon $(BUILD)/AppIcon.iconset/icon_$${s}x$${s}.png $$s; \
+	  $(BUILD)/make_icon $(BUILD)/AppIcon.iconset/icon_$${s}x$${s}@2x.png $$((s * 2)); \
+	done
+	iconutil -c icns $(BUILD)/AppIcon.iconset -o app/Resources/AppIcon.icns
+
+.PHONY: all app test clean icon
