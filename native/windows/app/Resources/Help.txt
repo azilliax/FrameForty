@@ -28,13 +28,14 @@ Scan settings
 Files
 Each scan is saved as one file, NAME.tif: the finished 16-bit picture (sRGB with colour correction, and always for a negative).
 To keep the raw scan as well, turn on Scanner > Also Keep Raw Scans. Then NAME.tif is the raw, linear scan (a negative stays a negative), NAME_ir.tif its infrared channel (with dust removal), and the finished picture is NAME_final.tif. Only a raw scan can be processed again later.
+Previews are only shown, not saved with the scans (they're kept in FrameForty's own folder until the next preview).
 No file is ever overwritten: a name already used gets -2, -3 and so on.
 Saved in shows the folder; Change… picks another, and Open shows the files in File Explorer.
 File > Process a Saved Scan… (Ctrl+O) runs dust removal, negative conversion and colour correction again on a raw scan kept with Also Keep Raw Scans; the result is NAME_final.tif.
 
 Film strips (SA-21)
 Load the strip emulsion side up (the dull side), the end with picture 1 first. The adapter pulls it in by itself.
-- Preview scans the whole strip quickly and shows where the pictures are (NAME-preview_survey.png).
+- Preview scans the whole strip quickly and shows where the pictures are.
 - Scan scans every picture whole: NAME_1.tif, NAME_2.tif and so on. Most pictures lie partly in two of the scanner's windows; the parts are scanned with the same exposure and focus and joined.
 - The scanner can't reach the very end of some strips. When a picture runs past what it can scan, the log says so. Turning the strip round (other end first, emulsion still up) scans that picture whole as picture 1.
 - The SA-21 ejects a strip by itself after about 10 minutes without use. Load it again before scanning.

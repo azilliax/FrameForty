@@ -361,11 +361,31 @@ namespace FrameForty
 
         void Preview() { Scan(true); }
 
+        /// Previews (and a strip's survey) are only for looking at, so they don't go in the
+        /// scans folder, which holds only finished pictures (user's choice, 2026-12-13): they
+        /// go here, and each preview replaces the last.
+        static readonly string PreviewFolder = Path.Combine(
+            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "FrameForty", "Previews");
+
+        static string FreshPreviewPath()
+        {
+            Directory.CreateDirectory(PreviewFolder);
+            foreach (var f in Directory.GetFiles(PreviewFolder, "preview*.png"))
+            {
+                try { File.Delete(f); } catch (IOException) { } catch (UnauthorizedAccessException) { }
+            }
+            return Path.Combine(PreviewFolder, "preview.png");
+        }
+
         void Scan(bool preview)
         {
-            string clean = CleanName;
-            string baseName = UniqueName(preview ? (clean.Length == 0 ? "preview" : clean + "-preview")
-                                                 : (clean.Length == 0 ? DefaultName() : clean));
+            string outPath;
+            try { outPath = preview ? FreshPreviewPath() : Path.Combine(folder, UniqueName(CleanName.Length == 0 ? DefaultName() : CleanName) + ".tif"); }
+            catch (Exception e)
+            {
+                ShowError(e.Message);
+                return;
+            }
             int filmCode = film == FilmChoice.Auto ? -1 : film == FilmChoice.Negative ? 1 : 0;
             var o = new Engine.ScanOptions
             {
@@ -378,7 +398,7 @@ namespace FrameForty
                 Color = color && !preview,
                 KeepRaw = keepRaw,
                 StripPreview = true,
-                OutPath = Path.Combine(folder, baseName + (preview ? ".png" : ".tif")),
+                OutPath = outPath,
             };
             var conn = Connection;
             Run(preview ? "Preview" : "Scan", j =>
@@ -418,7 +438,9 @@ namespace FrameForty
                     if (!string.IsNullOrEmpty(result.ShowPath))
                     {
                         RefreshFiles();
-                        Shown = result.ShowPath;
+                        if (string.Equals(shown, result.ShowPath, StringComparison.OrdinalIgnoreCase))
+                            LoadShownImage();  // a new preview in the same file
+                        else Shown = result.ShowPath;
                     }
                 }
                 else if (rc != Engine.CANCELLED) Failed(rc, result.Error);
