@@ -1,0 +1,258 @@
+<!-- SPDX-License-Identifier: GPL-2.0-only
+     The main window: a fixed sidebar with the settings (Preview and Scan pinned at its
+     bottom), the picture, the recent scans, a status bar and the log. Only system colours,
+     so it follows the Windows theme (high contrast included). -->
+<Window x:Class="FrameForty.MainWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="FrameForty" Width="1100" Height="760" MinWidth="900" MinHeight="630"
+        Icon="pack://application:,,,/Resources/FrameForty.ico"
+        UseLayoutRounding="True" TextOptions.TextFormattingMode="Display"
+        Background="{DynamicResource {x:Static SystemColors.ControlBrushKey}}">
+    <Window.InputBindings>
+        <KeyBinding Gesture="Ctrl+K" Command="{Binding CheckCommand}" />
+        <KeyBinding Gesture="Ctrl+P" Command="{Binding PreviewCommand}" />
+        <KeyBinding Gesture="Ctrl+S" Command="{Binding ScanCommand}" />
+        <KeyBinding Gesture="Ctrl+E" Command="{Binding EjectCommand}" />
+        <KeyBinding Gesture="Escape" Command="{Binding CancelCommand}" />
+    </Window.InputBindings>
+    <Window.Resources>
+        <Style x:Key="GroupHeader" TargetType="TextBlock">
+            <Setter Property="FontWeight" Value="SemiBold" />
+            <Setter Property="Margin" Value="0,0,0,6" />
+        </Style>
+        <Style x:Key="Group" TargetType="Border">
+            <Setter Property="Background" Value="{DynamicResource {x:Static SystemColors.WindowBrushKey}}" />
+            <Setter Property="BorderBrush" Value="{DynamicResource {x:Static SystemColors.ActiveBorderBrushKey}}" />
+            <Setter Property="BorderThickness" Value="1" />
+            <Setter Property="CornerRadius" Value="4" />
+            <Setter Property="Padding" Value="10,8" />
+            <Setter Property="Margin" Value="0,0,0,10" />
+        </Style>
+        <Style TargetType="Button">
+            <Setter Property="Padding" Value="10,3" />
+            <Setter Property="MinWidth" Value="64" />
+        </Style>
+        <Style x:Key="Segment" TargetType="RadioButton" BasedOn="{StaticResource {x:Type ToggleButton}}">
+            <Setter Property="Padding" Value="4,4" />
+            <Setter Property="HorizontalContentAlignment" Value="Center" />
+        </Style>
+    </Window.Resources>
+
+    <DockPanel>
+        <Menu DockPanel.Dock="Top">
+            <MenuItem Header="_File">
+                <MenuItem Header="_Process a Saved Scan…" InputGestureText="Ctrl+O" Click="ProcessFile_Click"
+                          IsEnabled="{Binding NotBusy}" />
+                <MenuItem Header="_Show Scans Folder" Command="{Binding ShowFolderCommand}" />
+                <Separator />
+                <MenuItem Header="E_xit" InputGestureText="Alt+F4" Click="Exit_Click" />
+            </MenuItem>
+            <MenuItem Header="_Scanner">
+                <MenuItem Header="_Check" InputGestureText="Ctrl+K" Command="{Binding CheckCommand}" />
+                <MenuItem Header="_Preview" InputGestureText="Ctrl+P" Command="{Binding PreviewCommand}" />
+                <MenuItem Header="_Scan" InputGestureText="Ctrl+S" Command="{Binding ScanCommand}" />
+                <Separator />
+                <MenuItem Header="Also _Keep Raw Scans" IsCheckable="True" IsChecked="{Binding KeepRaw}" />
+                <Separator />
+                <MenuItem Header="_Load Film" Command="{Binding LoadCommand}" />
+                <MenuItem Header="_Eject Film" InputGestureText="Ctrl+E" Command="{Binding EjectCommand}" />
+                <Separator />
+                <MenuItem Header="C_ancel" InputGestureText="Esc" Command="{Binding CancelCommand}" />
+                <Separator />
+                <MenuItem Header="Use Si_mulated Scanner" IsCheckable="True" IsChecked="{Binding Simulate}" />
+                <MenuItem Header="Simulated Strip _Adapter (SA-21)" IsCheckable="True" IsChecked="{Binding SimulateStrip}"
+                          IsEnabled="{Binding Simulate}" />
+            </MenuItem>
+            <MenuItem Header="_View">
+                <MenuItem Header="Show _Recent Scans" InputGestureText="Ctrl+Alt+R" IsCheckable="True"
+                          IsChecked="{Binding ShowThumbnails}" />
+                <MenuItem Header="Show _Log" InputGestureText="Ctrl+Alt+L" IsCheckable="True" IsChecked="{Binding ShowLog}" />
+            </MenuItem>
+            <MenuItem Header="_Help">
+                <MenuItem Header="FrameForty _Help" InputGestureText="F1" Click="Help_Click" />
+                <MenuItem Header="_About FrameForty" Click="About_Click" />
+            </MenuItem>
+        </Menu>
+
+        <Grid>
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="300" />
+                <ColumnDefinition Width="Auto" />
+                <ColumnDefinition Width="*" />
+            </Grid.ColumnDefinitions>
+
+            <!-- sidebar: settings, with Preview and Scan pinned at the bottom -->
+            <DockPanel Grid.Column="0">
+                <Border DockPanel.Dock="Bottom" BorderThickness="0,1,0,0" Padding="14,10"
+                        BorderBrush="{DynamicResource {x:Static SystemColors.ActiveBorderBrushKey}}">
+                    <DockPanel IsEnabled="{Binding NotBusy}">
+                        <Button DockPanel.Dock="Left" Content="Preview" Command="{Binding PreviewCommand}"
+                                Padding="16,5" />
+                        <Button DockPanel.Dock="Right" Content="Scan" Command="{Binding ScanCommand}" IsDefault="True"
+                                Padding="22,5" FontWeight="SemiBold" HorizontalAlignment="Right" />
+                    </DockPanel>
+                </Border>
+                <ScrollViewer VerticalScrollBarVisibility="Auto" Padding="12,12,12,2">
+                    <StackPanel>
+                        <Border Style="{StaticResource Group}">
+                            <StackPanel>
+                                <TextBlock Text="Device Status" Style="{StaticResource GroupHeader}" />
+                                <TextBlock Text="{Binding StatusText}" TextWrapping="Wrap" Margin="0,0,0,8"
+                                           Foreground="{DynamicResource {x:Static SystemColors.GrayTextBrushKey}}" />
+                                <StackPanel Orientation="Horizontal">
+                                    <Button Content="Check" Command="{Binding CheckCommand}" Margin="0,0,6,0" />
+                                    <Button Content="Load" Command="{Binding LoadCommand}" Margin="0,0,6,0" />
+                                    <Button Content="Eject" Command="{Binding EjectCommand}" />
+                                </StackPanel>
+                                <TextBlock Text="Simulated scanner" Foreground="DarkOrange" Margin="0,8,0,0"
+                                           Visibility="{Binding Simulate, Converter={StaticResource VisibleWhen}}" />
+                            </StackPanel>
+                        </Border>
+
+                        <Border Style="{StaticResource Group}">
+                            <StackPanel>
+                                <TextBlock Text="Scan" Style="{StaticResource GroupHeader}" />
+                                <UniformGrid Columns="3" Margin="0,0,0,8"
+                                             ToolTip="Film type: Auto detects slides and colour or black-and-white negatives">
+                                    <RadioButton Style="{StaticResource Segment}" GroupName="film" Content="Auto"
+                                                 IsChecked="{Binding Film, Converter={StaticResource EqualsParameter}, ConverterParameter=Auto}" />
+                                    <RadioButton Style="{StaticResource Segment}" GroupName="film" Content="Slide"
+                                                 IsChecked="{Binding Film, Converter={StaticResource EqualsParameter}, ConverterParameter=Slide}" />
+                                    <RadioButton Style="{StaticResource Segment}" GroupName="film" Content="Negative"
+                                                 IsChecked="{Binding Film, Converter={StaticResource EqualsParameter}, ConverterParameter=Negative}" />
+                                </UniformGrid>
+                                <Grid Margin="0,0,0,8">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="76" />
+                                        <ColumnDefinition Width="*" />
+                                    </Grid.ColumnDefinitions>
+                                    <Grid.RowDefinitions>
+                                        <RowDefinition />
+                                        <RowDefinition />
+                                        <RowDefinition />
+                                    </Grid.RowDefinitions>
+                                    <Label Grid.Row="0" Content="_Resolution" Target="{Binding ElementName=Res}" Padding="0" VerticalAlignment="Center" />
+                                    <ComboBox x:Name="Res" Grid.Row="0" Grid.Column="1" ItemsSource="{Binding Resolutions}"
+                                              DisplayMemberPath="Label" SelectedValuePath="Value" SelectedValue="{Binding Dpi}" Margin="0,0,0,6" />
+                                    <Label Grid.Row="1" Content="R_otate" Target="{Binding ElementName=Rot}" Padding="0" VerticalAlignment="Center" />
+                                    <ComboBox x:Name="Rot" Grid.Row="1" Grid.Column="1" ItemsSource="{Binding Rotations}"
+                                              DisplayMemberPath="Label" SelectedValuePath="Value" SelectedValue="{Binding Rotate}" Margin="0,0,0,6" />
+                                    <Label Grid.Row="2" Content="_Name" Target="{Binding ElementName=NameBox}" Padding="0" VerticalAlignment="Center" />
+                                    <Grid Grid.Row="2" Grid.Column="1">
+                                        <TextBox x:Name="NameBox" Text="{Binding Name, UpdateSourceTrigger=PropertyChanged}" Padding="2,2" />
+                                        <TextBlock Text="automatic" IsHitTestVisible="False" Margin="6,0,0,0" VerticalAlignment="Center"
+                                                   Foreground="{DynamicResource {x:Static SystemColors.GrayTextBrushKey}}"
+                                                   Visibility="{Binding Name, Converter={StaticResource VisibleWhen}, ConverterParameter=invert}" />
+                                    </Grid>
+                                </Grid>
+                                <CheckBox Content="Remove _dust and scratches" IsChecked="{Binding Dust}" Margin="0,0,0,6" />
+                                <CheckBox Content="_Colour correction" IsChecked="{Binding Color}" />
+                            </StackPanel>
+                        </Border>
+
+                        <Border Style="{StaticResource Group}">
+                            <StackPanel>
+                                <DockPanel Margin="0,0,0,4">
+                                    <Button DockPanel.Dock="Right" Content="Open" ToolTip="Show in File Explorer"
+                                            Command="{Binding ShowFolderCommand}" MinWidth="0" Padding="8,1" />
+                                    <Button DockPanel.Dock="Right" Content="Change…" Click="ChooseFolder_Click" MinWidth="0"
+                                            Padding="8,1" Margin="0,0,6,0" IsEnabled="{Binding NotBusy}" />
+                                    <TextBlock Text="Saved in" Style="{StaticResource GroupHeader}" VerticalAlignment="Center" Margin="0" />
+                                </DockPanel>
+                                <TextBlock Text="{Binding Folder}" ToolTip="{Binding Folder}" TextTrimming="CharacterEllipsis"
+                                           Foreground="{DynamicResource {x:Static SystemColors.GrayTextBrushKey}}" />
+                            </StackPanel>
+                        </Border>
+                    </StackPanel>
+                </ScrollViewer>
+            </DockPanel>
+
+            <Border Grid.Column="1" Width="1" Background="{DynamicResource {x:Static SystemColors.ActiveBorderBrushKey}}" />
+
+            <!-- the picture, the recent scans, the status bar and the log -->
+            <Grid Grid.Column="2">
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="*" />
+                    <RowDefinition Height="Auto" />
+                    <RowDefinition Height="Auto" />
+                    <RowDefinition Height="Auto" />
+                </Grid.RowDefinitions>
+
+                <Grid Grid.Row="0" Background="{DynamicResource {x:Static SystemColors.AppWorkspaceBrushKey}}">
+                    <Image Source="{Binding ShownImage}" Stretch="Uniform" Margin="12"
+                           RenderOptions.BitmapScalingMode="HighQuality" />
+                    <Border HorizontalAlignment="Left" VerticalAlignment="Bottom" Margin="18" Padding="8,3" CornerRadius="4"
+                            Background="{DynamicResource {x:Static SystemColors.WindowBrushKey}}" Opacity="0.85"
+                            Visibility="{Binding ShownImage, Converter={StaticResource VisibleWhen}}">
+                        <TextBlock Text="{Binding ShownName}" FontSize="11" />
+                    </Border>
+                    <TextBlock Text="Load a slide or strip, then press Preview or Scan." HorizontalAlignment="Center"
+                               VerticalAlignment="Center" FontSize="14"
+                               Foreground="{DynamicResource {x:Static SystemColors.ControlTextBrushKey}}"
+                               Visibility="{Binding ShownImage, Converter={StaticResource VisibleWhen}, ConverterParameter=invert}" />
+                </Grid>
+
+                <ListBox Grid.Row="1" Height="96" ItemsSource="{Binding Files}" SelectedItem="{Binding SelectedFile}"
+                         ScrollViewer.HorizontalScrollBarVisibility="Auto" ScrollViewer.VerticalScrollBarVisibility="Disabled"
+                         BorderThickness="0,1,0,0" Padding="4"
+                         Visibility="{Binding ShowThumbnails, Converter={StaticResource VisibleWhen}}">
+                    <ListBox.ItemsPanel>
+                        <ItemsPanelTemplate>
+                            <VirtualizingStackPanel Orientation="Horizontal" />
+                        </ItemsPanelTemplate>
+                    </ListBox.ItemsPanel>
+                    <ListBox.ItemTemplate>
+                        <DataTemplate>
+                            <StackPanel Width="96" ToolTip="{Binding Path}">
+                                <Image Source="{Binding Thumbnail}" Height="54" Stretch="Uniform"
+                                       RenderOptions.BitmapScalingMode="HighQuality" />
+                                <TextBlock Text="{Binding Name}" FontSize="10" TextTrimming="CharacterEllipsis"
+                                           HorizontalAlignment="Center" Margin="0,2,0,0" />
+                            </StackPanel>
+                        </DataTemplate>
+                    </ListBox.ItemTemplate>
+                </ListBox>
+
+                <Border Grid.Row="2" BorderThickness="0,1,0,0" Padding="12,5"
+                        BorderBrush="{DynamicResource {x:Static SystemColors.ActiveBorderBrushKey}}">
+                    <DockPanel>
+                        <ToggleButton DockPanel.Dock="Right" Content="Log" IsChecked="{Binding ShowLog}" Padding="10,1"
+                                      ToolTip="Show the log" />
+                        <ToggleButton DockPanel.Dock="Right" Content="Recent" IsChecked="{Binding ShowThumbnails}" Padding="10,1"
+                                      Margin="0,0,6,0" ToolTip="Show the recent scans" />
+                        <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                            <StackPanel Orientation="Horizontal" Visibility="{Binding Busy, Converter={StaticResource VisibleWhen}}">
+                                <ProgressBar Width="160" Height="12" Maximum="100" Value="{Binding Percent, Mode=OneWay}"
+                                             IsIndeterminate="{Binding Indeterminate, Mode=OneWay}" VerticalAlignment="Center" />
+                                <TextBlock Text="{Binding StageText}" Margin="10,0" VerticalAlignment="Center" />
+                                <Button Content="Cancel" Command="{Binding CancelCommand}" MinWidth="0" Padding="8,0" />
+                            </StackPanel>
+                            <TextBlock Text="Ready" VerticalAlignment="Center"
+                                       Foreground="{DynamicResource {x:Static SystemColors.GrayTextBrushKey}}"
+                                       Visibility="{Binding Busy, Converter={StaticResource VisibleWhen}, ConverterParameter=invert}" />
+                        </StackPanel>
+                    </DockPanel>
+                </Border>
+
+                <ListBox x:Name="LogList" Grid.Row="3" Height="160" ItemsSource="{Binding Log}" BorderThickness="0,1,0,0"
+                         FontFamily="Consolas" FontSize="11" SelectionMode="Extended" ScrollViewer.HorizontalScrollBarVisibility="Disabled"
+                         VirtualizingStackPanel.IsVirtualizing="True" VirtualizingStackPanel.VirtualizationMode="Recycling"
+                         Visibility="{Binding ShowLog, Converter={StaticResource VisibleWhen}}">
+                    <ListBox.ContextMenu>
+                        <ContextMenu>
+                            <MenuItem Header="_Copy" Click="CopyLog_Click" InputGestureText="Ctrl+C" />
+                            <MenuItem Header="Copy _All" Click="CopyAllLog_Click" />
+                        </ContextMenu>
+                    </ListBox.ContextMenu>
+                    <ListBox.ItemTemplate>
+                        <DataTemplate>
+                            <TextBlock Text="{Binding Text}" Foreground="{Binding Level, Converter={StaticResource LevelBrush}}"
+                                       TextWrapping="Wrap" />
+                        </DataTemplate>
+                    </ListBox.ItemTemplate>
+                </ListBox>
+            </Grid>
+        </Grid>
+    </DockPanel>
+</Window>

@@ -3,8 +3,10 @@ rem SPDX-License-Identifier: GPL-2.0-only
 rem Builds FrameForty for Windows (x64) with Microsoft's free Visual Studio Build Tools
 rem (workload "Desktop development with C++"). Run it from any Command Prompt:
 rem
-rem   native\windows\build.cmd          build into native\build\windows
+rem   native\windows\build.cmd          build into native\build\windows (engine, CLI, tests, app)
 rem   native\windows\build.cmd test     build, then run the engine tests
+rem
+rem The app (native\windows\app, WPF) also needs the workload ".NET desktop build tools".
 rem
 rem The C++ runtime is linked in (/MT), so the programs need nothing installed on
 rem Windows 10 or 11 (no Visual C++ Redistributable).
@@ -58,11 +60,29 @@ echo Building engine-tests.exe...
 cl %CXXFLAGS% /Fo"%OUT%\tests_main.obj" tests\tests.cpp "%OUT%\coolscan.lib" /Fe"%OUT%\engine-tests.exe" /link /nologo
 if errorlevel 1 exit /b 1
 
+rem The app: WPF on .NET Framework 4.8 (workload ".NET desktop build tools"), into
+rem build\windows\FrameForty with the engine DLL beside FrameForty.exe.
+echo Building FrameForty.exe...
+set "MSBUILD="
+set "VSWHERE=%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe"
+if exist "%VSWHERE%" (
+  for /f "usebackq delims=" %%i in (`"%VSWHERE%" -latest -products * -requires Microsoft.Component.MSBuild -find MSBuild\**\Bin\MSBuild.exe`) do set "MSBUILD=%%i"
+)
+if not defined MSBUILD (
+  echo MSBuild not found: install ".NET desktop build tools" in the Visual Studio Installer to build the app.
+  exit /b 1
+)
+"%MSBUILD%" windows\app\FrameForty.csproj /nologo /v:minimal /p:Configuration=Release /p:Platform=x64
+if errorlevel 1 exit /b 1
+copy /y "%OUT%\frameforty-engine.dll" "%OUT%\FrameForty\" >nul
+if errorlevel 1 exit /b 1
+
 if /i "%~1"=="test" (
   "%OUT%\engine-tests.exe"
   if errorlevel 1 exit /b 1
 )
 
 echo.
-echo Built in native\%OUT%: frameforty-engine.dll, coolscan-native.exe, engine-tests.exe
+echo Built in native\%OUT%: frameforty-engine.dll, coolscan-native.exe, engine-tests.exe,
+echo and the app in native\%OUT%\FrameForty (FrameForty.exe + frameforty-engine.dll)
 exit /b 0

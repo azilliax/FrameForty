@@ -1,0 +1,594 @@
+// SPDX-License-Identifier: GPL-2.0-only
+// The app's state and the jobs it runs through the engine (a port of the macOS app's
+// ScannerModel.swift: same settings, file names and messages).
+using System;
+using System.Collections.Generic;
+using System.Collections.ObjectModel;
+using System.Diagnostics;
+using System.Globalization;
+using System.IO;
+using System.Linq;
+using System.Text;
+using System.Text.RegularExpressions;
+using System.Threading.Tasks;
+using System.Windows;
+using System.Windows.Input;
+using System.Windows.Media.Imaging;
+using System.Windows.Threading;
+
+namespace FrameForty
+{
+    enum FilmChoice { Auto, Slide, Negative }
+
+    sealed class LogLine
+    {
+        public int Level { get; set; }
+        public string Text { get; set; }
+    }
+
+    sealed class Choice
+    {
+        public int Value { get; set; }
+        public string Label { get; set; }
+    }
+
+    sealed class FileItem : Observable
+    {
+        public string Path { get; set; }
+        public string Name { get { return System.IO.Path.GetFileNameWithoutExtension(Path); } }
+        BitmapSource thumbnail;
+        public BitmapSource Thumbnail { get { return thumbnail; } set { SetField(ref thumbnail, value); } }
+    }
+
+    sealed class ScannerModel : Observable
+    {
+        readonly Dispatcher ui = Dispatcher.CurrentDispatcher;
+
+        public ScannerModel()
+        {
+            string pictures = Environment.GetFolderPath(Environment.SpecialFolder.MyPictures);
+            folder = Settings.Get("folder") ?? Path.Combine(pictures, "FrameForty");
+            try { Directory.CreateDirectory(folder); } catch (Exception) { }
+            simulate = Settings.GetBool("simulate");
+            simulateStrip = Settings.GetBool("simulateStrip");
+            keepRaw = Settings.GetBool("keepRaw");
+
+            Engine.SetLogCallback((level, text) => ui.BeginInvoke(new Action(() => Append(level, text))));
+
+            CheckCommand = new Command(Check, () => !Busy);
+            PreviewCommand = new Command(Preview, () => !Busy);
+            ScanCommand = new Command(() => Scan(false), () => !Busy);
+            LoadCommand = new Command(LoadFilm, () => !Busy);
+            EjectCommand = new Command(EjectFilm, () => !Busy);
+            CancelCommand = new Command(Cancel, () => Busy);
+            ShowFolderCommand = new Command(ShowInExplorer);
+            RefreshFiles();
+        }
+
+        // ------------------------------------------------------------------ settings
+
+        string folder;
+        public string Folder
+        {
+            get { return folder; }
+            set
+            {
+                if (!SetField(ref folder, value)) return;
+                Settings.Set("folder", value);
+                RefreshFiles();
+            }
+        }
+
+        string name = "";
+        public string Name { get { return name; } set { SetField(ref name, value ?? ""); } }
+
+        FilmChoice film = FilmChoice.Auto;
+        public FilmChoice Film { get { return film; } set { SetField(ref film, value); } }
+
+        public List<Choice> Resolutions { get; } = new[] { 2900, 1450, 967, 725, 580, 483, 414, 362, 322, 290 }
+            .Select(d => new Choice { Value = d == 2900 ? 0 : d, Label = d == 2900 ? "2900 dpi (full)" : d + " dpi" })
+            .ToList();
+        int dpi;
+        public int Dpi { get { return dpi; } set { SetField(ref dpi, value); } }
+
+        public List<Choice> Rotations { get; } = new List<Choice>
+        {
+            new Choice { Value = 0, Label = "None" }, new Choice { Value = 90, Label = "90° right" },
+            new Choice { Value = 180, Label = "180°" }, new Choice { Value = 270, Label = "90° left" },
+        };
+        int rotate;
+        public int Rotate { get { return rotate; } set { SetField(ref rotate, value); } }
+
+        bool dust = true;
+        public bool Dust { get { return dust; } set { SetField(ref dust, value); } }
+
+        bool color = true;
+        public bool Color { get { return color; } set { SetField(ref color, value); } }
+
+        bool simulate;
+        public bool Simulate
+        {
+            get { return simulate; }
+            set { if (SetField(ref simulate, value)) Settings.Set("simulate", value); }
+        }
+
+        bool simulateStrip;
+        public bool SimulateStrip
+        {
+            get { return simulateStrip; }
+            set { if (SetField(ref simulateStrip, value)) Settings.Set("simulateStrip", value); }
+        }
+
+        /// Off: a scan saves only the finished picture (NAME.tif). On: also the raw scan and
+        /// infrared, so it can be processed again later (NAME.tif raw, NAME_final.tif finished).
+        bool keepRaw;
+        public bool KeepRaw
+        {
+            get { return keepRaw; }
+            set { if (SetField(ref keepRaw, value)) Settings.Set("keepRaw", value); }
+        }
+
+        // ------------------------------------------------------------------ state
+
+        bool busy;
+        public bool Busy
+        {
+            get { return busy; }
+            private set
+            {
+                if (!SetField(ref busy, value)) return;
+                Raise("NotBusy");
+                CommandManager.InvalidateRequerySuggested();
+            }
+        }
+        public bool NotBusy { get { return !busy; } }
+
+        string stage = "";
+        public string Stage { get { return stage; } private set { if (SetField(ref stage, value)) Raise("StageText"); } }
+
+        double fraction = -1;
+        public double Fraction
+        {
+            get { return fraction; }
+            private set
+            {
+                if (!SetField(ref fraction, value)) return;
+                Raise("Indeterminate");
+                Raise("Percent");
+                Raise("StageText");
+            }
+        }
+        public bool Indeterminate { get { return fraction < 0; } }
+        public double Percent { get { return Math.Max(0, fraction) * 100; } }
+        public string StageText
+        {
+            get { return fraction >= 0 ? string.Format(CultureInfo.CurrentCulture, "{0} {1}%", stage, (int)(fraction * 100)) : stage; }
+        }
+
+        string statusText = "Press Check to find the scanner.";
+        public string StatusText { get { return statusText; } private set { SetField(ref statusText, value); } }
+
+        public ObservableCollection<LogLine> Log { get; } = new ObservableCollection<LogLine>();
+        public ObservableCollection<FileItem> Files { get; } = new ObservableCollection<FileItem>();
+
+        string shown;
+        public string Shown
+        {
+            get { return shown; }
+            set
+            {
+                if (!SetField(ref shown, value)) return;
+                Raise("ShownName");
+                SelectedFile = Files.FirstOrDefault(f => string.Equals(f.Path, value, StringComparison.OrdinalIgnoreCase));
+                LoadShownImage();
+            }
+        }
+        public string ShownName { get { return shown == null ? "" : Path.GetFileName(shown); } }
+
+        BitmapSource shownImage;
+        public BitmapSource ShownImage { get { return shownImage; } private set { SetField(ref shownImage, value); } }
+
+        FileItem selectedFile;
+        public FileItem SelectedFile
+        {
+            get { return selectedFile; }
+            set
+            {
+                if (!SetField(ref selectedFile, value)) return;
+                if (value != null) Shown = value.Path;
+            }
+        }
+
+        bool showLog;  // hidden at launch
+        public bool ShowLog { get { return showLog; } set { SetField(ref showLog, value); } }
+
+        bool showThumbnails;  // the strip of recent scans, hidden at launch
+        public bool ShowThumbnails
+        {
+            get { return showThumbnails; }
+            set { if (SetField(ref showThumbnails, value) && value) LoadThumbnails(); }
+        }
+
+        /// (title, message) for an alert.
+        public event Action<string, string> ErrorRaised;
+
+        public ICommand CheckCommand { get; }
+        public ICommand PreviewCommand { get; }
+        public ICommand ScanCommand { get; }
+        public ICommand LoadCommand { get; }
+        public ICommand EjectCommand { get; }
+        public ICommand CancelCommand { get; }
+        public ICommand ShowFolderCommand { get; }
+
+        // ------------------------------------------------------------------ engine plumbing
+
+        void Append(int level, string text)
+        {
+            Log.Add(new LogLine { Level = level, Text = text });
+            while (Log.Count > 2000) Log.RemoveAt(0);
+        }
+
+        public string LogText()
+        {
+            var sb = new StringBuilder();
+            foreach (var l in Log) sb.AppendLine(l.Text);
+            return sb.ToString();
+        }
+
+        Engine.Connection Connection
+        {
+            get
+            {
+                return new Engine.Connection
+                {
+                    simulate = simulate ? 1 : 0, sim_frames = 1, sim_brightness = 1.6, sim_strip = simulateStrip ? 1 : 0,
+                };
+            }
+        }
+
+        sealed class Job
+        {
+            public volatile bool Cancelled;
+        }
+
+        Job job;
+
+        /// Runs `work` off the UI thread with the UI marked busy.
+        void Run(string title, Action<Job> work)
+        {
+            if (Busy) return;
+            Busy = true;
+            Stage = title;
+            Fraction = -1;
+            var j = new Job();
+            job = j;
+            Append(Engine.LOG_INFO, "— " + title + " —");
+            Task.Run(() =>
+            {
+                try { work(j); }
+                catch (Exception e)  // e.g. the engine DLL missing beside the app
+                {
+                    ui.BeginInvoke(new Action(() => ShowError(e.Message)));
+                }
+                finally
+                {
+                    ui.BeginInvoke(new Action(() =>
+                    {
+                        Busy = false;
+                        Stage = "";
+                        Fraction = -1;
+                        job = null;
+                        RefreshFiles();
+                    }));
+                }
+            });
+        }
+
+        Func<string, double, bool> Progress(Job j)
+        {
+            return (s, f) =>
+            {
+                if (!j.Cancelled)
+                    ui.BeginInvoke(new Action(() =>
+                    {
+                        if (j.Cancelled) return;
+                        Stage = s;
+                        Fraction = f;
+                    }));
+                return !j.Cancelled;
+            };
+        }
+
+        public void Cancel()
+        {
+            if (job == null) return;
+            job.Cancelled = true;
+            Stage = "Stopping…";
+            Fraction = -1;
+        }
+
+        // ------------------------------------------------------------------ actions
+
+        bool launched;
+
+        /// Look for the scanner once when the window first appears.
+        public void CheckOnLaunch()
+        {
+            if (launched) return;
+            launched = true;
+            Check();
+        }
+
+        public void Check()
+        {
+            var conn = Connection;
+            Run("Check", j =>
+            {
+                Engine.Status st;
+                int rc = Engine.Check(conn, out st);
+                ui.BeginInvoke(new Action(() =>
+                {
+                    if (rc == Engine.OK) StatusText = Describe(st);
+                    else
+                    {
+                        StatusText = rc == Engine.NOT_FOUND ? "Scanner not found." : "Couldn't connect to the scanner.";
+                        Failed(rc, st.Error);
+                    }
+                }));
+            });
+        }
+
+        void LoadFilm() { Simple("Load", (Engine.Connection c, out string e) => Engine.Load(c, out e)); }
+        void EjectFilm() { Simple("Eject", (Engine.Connection c, out string e) => Engine.Eject(c, out e)); }
+
+        delegate int SimpleCall(Engine.Connection c, out string error);
+
+        void Simple(string title, SimpleCall call)
+        {
+            var conn = Connection;
+            Run(title, j =>
+            {
+                string err;
+                int rc = call(conn, out err);
+                ui.BeginInvoke(new Action(() =>
+                {
+                    if (rc != Engine.OK) Failed(rc, err);
+                    // after the job ends, look again (film loaded or not)
+                    ui.BeginInvoke(new Action(Check), DispatcherPriority.Background);
+                }));
+            });
+        }
+
+        void Preview() { Scan(true); }
+
+        void Scan(bool preview)
+        {
+            string clean = CleanName;
+            string baseName = UniqueName(preview ? (clean.Length == 0 ? "preview" : clean + "-preview")
+                                                 : (clean.Length == 0 ? DefaultName() : clean));
+            int filmCode = film == FilmChoice.Auto ? -1 : film == FilmChoice.Negative ? 1 : 0;
+            var o = new Engine.ScanOptions
+            {
+                Preview = preview,
+                Dpi = preview ? 0 : dpi,
+                Film = preview && film == FilmChoice.Auto ? 0 : filmCode,
+                Rotate = rotate,
+                Infrared = dust && !preview,
+                Dust = dust && !preview,
+                Color = color && !preview,
+                KeepRaw = keepRaw,
+                StripPreview = true,
+                OutPath = Path.Combine(folder, baseName + (preview ? ".png" : ".tif")),
+            };
+            var conn = Connection;
+            Run(preview ? "Preview" : "Scan", j =>
+            {
+                Engine.ScanResult result;
+                int rc = Engine.Scan(conn, o, Progress(j), out result);
+                Finish(rc, result);
+            });
+        }
+
+        /// Re-process a saved raw scan into NAME_final.tif (dust removal, negative conversion,
+        /// colour correction), as `coolscan process` does.
+        public void ProcessFile(string path)
+        {
+            string stem = Path.GetFileNameWithoutExtension(path);
+            if (new[] { "_final", "_ir", "_proof", "_mask" }.Any(s => stem.EndsWith(s, StringComparison.OrdinalIgnoreCase)))
+            {
+                ShowError(Path.GetFileName(path) + " isn't a raw scan. Choose the scan itself (NAME.tif).");
+                return;
+            }
+            int filmCode = film == FilmChoice.Auto ? -1 : film == FilmChoice.Negative ? 1 : 0;
+            bool d = dust, c = color;
+            Run("Process " + Path.GetFileName(path), j =>
+            {
+                Engine.ScanResult result;
+                int rc = Engine.Process(path, d, c, filmCode, Progress(j), out result);
+                Finish(rc, result);
+            });
+        }
+
+        void Finish(int rc, Engine.ScanResult result)
+        {
+            ui.BeginInvoke(new Action(() =>
+            {
+                if (rc == Engine.OK)
+                {
+                    if (!string.IsNullOrEmpty(result.ShowPath))
+                    {
+                        RefreshFiles();
+                        Shown = result.ShowPath;
+                    }
+                }
+                else if (rc != Engine.CANCELLED) Failed(rc, result.Error);
+            }));
+        }
+
+        // ------------------------------------------------------------------ files
+
+        public string CleanName
+        {
+            get
+            {
+                var sb = new StringBuilder();
+                foreach (char ch in name.Trim())
+                    if (char.IsLetterOrDigit(ch) || ch == '-' || ch == '_' || ch == '.') sb.Append(ch);
+                return sb.ToString();
+            }
+        }
+
+        static string DefaultName() { return "scan_" + DateTime.Now.ToString("yyyyMMdd_HHmmss", CultureInfo.InvariantCulture); }
+
+        /// `name`, or name-2, name-3 … so no earlier scan is overwritten (a scan's files are
+        /// NAME.tif / .png, NAME_<n>.tif and NAME[_n]_final / _ir / _proof / _survey / _mask).
+        public string UniqueName(string n)
+        {
+            string[] existing;
+            try { existing = Directory.GetFiles(folder).Select(Path.GetFileName).ToArray(); }
+            catch (Exception) { existing = new string[0]; }
+            Func<string, bool> taken = candidate =>
+            {
+                var re = new Regex("^" + Regex.Escape(candidate) + @"(\.|_(\d+|final|ir|proof|survey|mask)\b)",
+                                   RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+                return existing.Any(e => re.IsMatch(e));
+            };
+            if (!taken(n)) return n;
+            int k = 2;
+            while (taken(n + "-" + k)) k++;
+            return n + "-" + k;
+        }
+
+        public void RefreshFiles()
+        {
+            FileInfo[] infos;
+            try { infos = new DirectoryInfo(folder).GetFiles(); }
+            catch (Exception) { infos = new FileInfo[0]; }
+            // Pictures worth showing: finished scans, previews and surveys; not the infrared or
+            // mask files, and not a raw scan whose finished picture (NAME_final) is there too.
+            var stems = new HashSet<string>(infos.Select(f => Path.GetFileNameWithoutExtension(f.Name)),
+                                            StringComparer.OrdinalIgnoreCase);
+            var keep = infos.Where(f =>
+            {
+                string ext = f.Extension.ToLowerInvariant(), stem = Path.GetFileNameWithoutExtension(f.Name);
+                if (!(ext == ".png" || ext == ".jpg" || ext == ".tif" || ext == ".tiff")) return false;
+                if (new[] { "_ir", "_mask", "_proof" }.Any(s => stem.EndsWith(s, StringComparison.OrdinalIgnoreCase))) return false;
+                return !stems.Contains(stem + "_final");
+            }).OrderByDescending(f => f.LastWriteTimeUtc).Take(60).Select(f => f.FullName).ToList();
+
+            if (keep.SequenceEqual(Files.Select(f => f.Path))) return;
+            var old = Files.ToDictionary(f => f.Path, StringComparer.OrdinalIgnoreCase);
+            Files.Clear();
+            foreach (var p in keep)
+            {
+                FileItem item;
+                Files.Add(old.TryGetValue(p, out item) ? item : new FileItem { Path = p });
+            }
+            selectedFile = Files.FirstOrDefault(f => string.Equals(f.Path, shown, StringComparison.OrdinalIgnoreCase));
+            Raise("SelectedFile");
+            if (showThumbnails) LoadThumbnails();
+        }
+
+        void LoadThumbnails()
+        {
+            var todo = Files.Where(f => f.Thumbnail == null).ToList();
+            if (todo.Count == 0) return;
+            Task.Run(() =>
+            {
+                foreach (var f in todo)
+                {
+                    var img = ImageLoader.Load(f.Path, 160);
+                    ui.BeginInvoke(new Action(() => f.Thumbnail = img));
+                }
+            });
+        }
+
+        int shownVersion;
+
+        void LoadShownImage()
+        {
+            int v = ++shownVersion;
+            string path = shown;
+            if (path == null)
+            {
+                ShownImage = null;
+                return;
+            }
+            Task.Run(() =>
+            {
+                var img = ImageLoader.Load(path, 2400);
+                ui.BeginInvoke(new Action(() => { if (v == shownVersion) ShownImage = img; }));
+            });
+        }
+
+        /// Explorer with the shown picture selected, or the folder.
+        public void ShowInExplorer()
+        {
+            try
+            {
+                if (shown != null && File.Exists(shown)) Process.Start("explorer.exe", "/select,\"" + shown + "\"");
+                else Process.Start("explorer.exe", "\"" + folder + "\"");
+            }
+            catch (Exception e) { ShowError(e.Message); }
+        }
+
+        // ------------------------------------------------------------------ development aid
+
+        /// For the snapshot hook: the simulator and a folder for this run only (not saved).
+        public void UseForSession(bool sim, bool strip, string scanFolder)
+        {
+            simulate = sim;
+            simulateStrip = strip;
+            Raise("Simulate");
+            Raise("SimulateStrip");
+            if (scanFolder != null)
+            {
+                Directory.CreateDirectory(scanFolder);
+                folder = scanFolder;
+                Raise("Folder");
+                RefreshFiles();
+            }
+        }
+
+        public void LogError(string text) { Append(Engine.LOG_ERROR, text); }
+
+        // ------------------------------------------------------------------ helpers
+
+        public void ShowError(string message, string title = "Something went wrong")
+        {
+            var h = ErrorRaised;
+            if (h != null) h(title, message);
+        }
+
+        /// An engine call failed: a short message when there's simply no scanner on USB (the
+        /// engine's full text is in the log), the engine's own message otherwise.
+        void Failed(int rc, string message)
+        {
+            if (rc == Engine.NOT_FOUND)
+            {
+                StatusText = "Scanner not found.";
+                ShowError("Connect the scanner, switch it on and wait about 30 seconds, then press Check.",
+                          "Scanner Not Found");
+            }
+            else ShowError(string.IsNullOrEmpty(message) ? "The scanner reported an error. The log has details." : message);
+        }
+
+        /// One short line, e.g. "LS-40 ED · SA-21 strip · film loaded"; firmware and focus go
+        /// to the log.
+        string Describe(Engine.Status s)
+        {
+            string scanner = s.Scanner.Replace("Nikon ", "");
+            Append(Engine.LOG_INFO, s.Scanner + ", firmware " + s.Firmware + "; " + s.Adapter
+                   + (s.Focus >= 0 ? "; focus " + s.Focus : ""));
+            string adapter;
+            switch (s.AdapterName)
+            {
+                case "Mount": adapter = "MA-20 slides"; break;
+                case "6Strip": adapter = "SA-21 strip"; break;
+                case "": adapter = "no adapter"; break;
+                default: adapter = s.Adapter; break;
+            }
+            return string.Join(" · ", scanner, adapter, s.FilmLoaded ? "film loaded" : "no film");
+        }
+    }
+}

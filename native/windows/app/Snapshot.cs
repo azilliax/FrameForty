@@ -1,0 +1,108 @@
+// SPDX-License-Identifier: GPL-2.0-only
+// Development aid, as in the macOS app: with COOLSCAN_SNAPSHOT=C:\path\file.png in the
+// environment, the app draws a window into that PNG and quits, to check the layout and the
+// flows without anyone at the screen.
+//   COOLSCAN_SNAPSHOT_WINDOW   main (default), help or about
+//   COOLSCAN_SNAPSHOT_HEIGHT   the main window's height (default 760; the minimum is 630)
+//   COOLSCAN_SNAPSHOT_SHOW     log,recent: open those panes
+//   COOLSCAN_SNAPSHOT_SIMULATE 1: the simulated scanner; "strip": with the SA-21 strip
+//   COOLSCAN_SNAPSHOT_FOLDER   scans go here instead of the saved folder
+//   COOLSCAN_SNAPSHOT_RUN      preview or scan: run it (after Check) before the snapshot
+// None of these change the saved settings. Alerts go to the log instead.
+using System;
+using System.IO;
+using System.Threading.Tasks;
+using System.Windows;
+using System.Windows.Media;
+using System.Windows.Media.Imaging;
+
+namespace FrameForty
+{
+    static class Snapshot
+    {
+        static string Env(string name) { return Environment.GetEnvironmentVariable("COOLSCAN_SNAPSHOT" + name); }
+
+        public static bool Requested { get { return !string.IsNullOrEmpty(Env("")); } }
+
+        public static void Prepare(Window main, ScannerModel model)
+        {
+            string sim = Env("_SIMULATE");
+            if (!string.IsNullOrEmpty(sim) || Env("_FOLDER") != null)
+                model.UseForSession(!string.IsNullOrEmpty(sim) ? true : model.Simulate, sim == "strip", Env("_FOLDER"));
+            string show = Env("_SHOW") ?? "";
+            model.ShowLog = show.Contains("log");
+            model.ShowThumbnails = show.Contains("recent");
+            main.Width = 1000;
+            double h;
+            main.Height = double.TryParse(Env("_HEIGHT"), out h) ? h : 760;
+        }
+
+        static readonly System.Diagnostics.Stopwatch clock = System.Diagnostics.Stopwatch.StartNew();
+        static readonly System.Text.StringBuilder trace = new System.Text.StringBuilder();
+
+        static void Note(ScannerModel m, string what)
+        {
+            trace.AppendFormat("{0,7:F2}s {1}: busy={2} stage='{3}' log={4} files={5} shown={6} image={7}\n",
+                clock.Elapsed.TotalSeconds, what, m.Busy, m.Stage, m.Log.Count, m.Files.Count, m.ShownName,
+                m.ShownImage == null ? "none" : m.ShownImage.PixelWidth + "x" + m.ShownImage.PixelHeight);
+        }
+
+        public static async void Run(Window main, ScannerModel model)
+        {
+            Note(model, "rendered");
+            await Idle(model);
+            Note(model, "checked");
+            string run = Env("_RUN");
+            if (run == "preview" || run == "scan")
+            {
+                (run == "preview" ? model.PreviewCommand : model.ScanCommand).Execute(null);
+                Note(model, run + " started");
+                await Task.Delay(300);
+                await Idle(model);
+                Note(model, run + " done");
+            }
+            await Task.Delay(2500);  // pictures load in the background
+            Note(model, "snapshot");
+            foreach (var l in model.Log) trace.Append("    log: ").Append(l.Text).Append('\n');
+            File.WriteAllText(Env("") + ".txt", trace.ToString());
+            Window target = main;
+            string which = Env("_WINDOW") ?? "main";
+            if (which == "help")
+            {
+                TextWindows.ShowHelp(main);
+                target = TextWindows.HelpWindow;
+            }
+            else if (which == "about")
+            {
+                target = TextWindows.CreateAbout(main);
+                target.Show();
+            }
+            await Task.Delay(800);
+            // the window's root visual: the whole client area, content margins included
+            Save((FrameworkElement)VisualTreeHelper.GetChild(target, 0), Env(""));
+            Application.Current.Shutdown();
+        }
+
+        static async Task Idle(ScannerModel model)
+        {
+            while (model.Busy) await Task.Delay(200);
+        }
+
+        static void Save(FrameworkElement e, string path)
+        {
+            var dpi = VisualTreeHelper.GetDpi(e);
+            int w = (int)Math.Ceiling(e.ActualWidth * dpi.DpiScaleX), h = (int)Math.Ceiling(e.ActualHeight * dpi.DpiScaleY);
+            var bmp = new RenderTargetBitmap(w, h, dpi.PixelsPerInchX, dpi.PixelsPerInchY, PixelFormats.Pbgra32);
+            // the window background first (the content is transparent where it shows through)
+            var dv = new DrawingVisual();
+            using (var dc = dv.RenderOpen())
+                dc.DrawRectangle(SystemColors.ControlBrush, null, new Rect(0, 0, e.ActualWidth, e.ActualHeight));
+            bmp.Render(dv);
+            e.UpdateLayout();
+            bmp.Render(e);
+            var enc = new PngBitmapEncoder();
+            enc.Frames.Add(BitmapFrame.Create(bmp));
+            using (var fs = File.Create(path)) enc.Save(fs);
+        }
+    }
+}

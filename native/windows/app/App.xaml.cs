@@ -1,0 +1,46 @@
+// SPDX-License-Identifier: GPL-2.0-only
+// FrameForty for Windows: a WPF front end for the C++ engine (frameforty-engine.dll).
+using System;
+using System.IO;
+using System.Windows;
+using System.Windows.Threading;
+
+namespace FrameForty
+{
+    public partial class App : Application
+    {
+        protected override void OnStartup(StartupEventArgs e)
+        {
+            // Without the engine beside the app nothing works: say so plainly.
+            string dll = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "frameforty-engine.dll");
+            if (!File.Exists(dll))
+            {
+                MessageBox.Show("frameforty-engine.dll is missing. It must be in the same folder as FrameForty.exe.",
+                                "FrameForty", MessageBoxButton.OK, MessageBoxImage.Error);
+                Shutdown(1);
+                return;
+            }
+            DispatcherUnhandledException += OnUnhandled;
+            base.OnStartup(e);
+        }
+
+        /// The whole exception goes to %LOCALAPPDATA%\FrameForty\error.log (inner exceptions
+        /// and stack included); the alert says where. Under the snapshot hook there's no
+        /// alert, so an unattended run can't stall.
+        void OnUnhandled(object sender, DispatcherUnhandledExceptionEventArgs e)
+        {
+            string log = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+                                      "FrameForty", "error.log");
+            try
+            {
+                Directory.CreateDirectory(Path.GetDirectoryName(log));
+                File.AppendAllText(log, DateTime.Now.ToString("u") + " " + e.Exception + Environment.NewLine + Environment.NewLine);
+            }
+            catch (Exception) { }
+            e.Handled = true;
+            if (Snapshot.Requested) return;
+            MessageBox.Show(e.Exception.Message + "\n\nDetails were saved in " + log, "FrameForty",
+                            MessageBoxButton.OK, MessageBoxImage.Error);
+        }
+    }
+}
