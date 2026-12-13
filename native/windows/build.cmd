@@ -5,6 +5,8 @@ rem (workload "Desktop development with C++"). Run it from any Command Prompt:
 rem
 rem   native\windows\build.cmd          build into native\build\windows (engine, CLI, tests, app)
 rem   native\windows\build.cmd test     build, then run the engine tests
+rem   native\windows\build.cmd installer   build, then the MSI (FrameForty-VERSION.msi)
+rem   (both: build.cmd test installer)
 rem
 rem The app (native\windows\app, WPF) also needs the workload ".NET desktop build tools".
 rem
@@ -77,12 +79,27 @@ if errorlevel 1 exit /b 1
 copy /y "%OUT%\frameforty-engine.dll" "%OUT%\FrameForty\" >nul
 if errorlevel 1 exit /b 1
 
-if /i "%~1"=="test" (
+set "RUNTESTS="
+set "INSTALLER="
+for %%a in (%*) do (
+  if /i "%%~a"=="test" set "RUNTESTS=1"
+  if /i "%%~a"=="installer" set "INSTALLER=1"
+)
+
+if defined RUNTESTS (
   "%OUT%\engine-tests.exe"
+  if errorlevel 1 exit /b 1
+)
+
+rem The MSI (WiX v5, fetched from NuGet by MSBuild on first use) into build\windows\installer.
+if defined INSTALLER (
+  echo Building the installer...
+  "%MSBUILD%" windows\installer\FrameForty.wixproj -restore /nologo /v:minimal /p:Configuration=Release
   if errorlevel 1 exit /b 1
 )
 
 echo.
 echo Built in native\%OUT%: frameforty-engine.dll, coolscan-native.exe, engine-tests.exe,
 echo and the app in native\%OUT%\FrameForty (FrameForty.exe + frameforty-engine.dll)
+if defined INSTALLER echo and the installer in native\%OUT%\installer
 exit /b 0

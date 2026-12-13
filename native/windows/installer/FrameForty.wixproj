@@ -1,0 +1,45 @@
+<!-- SPDX-License-Identifier: GPL-2.0-only
+     The FrameForty installer (MSI), built with WiX v5 by native\windows\build.cmd installer.
+     WiX v5 is MS-RL open source; v6 and later come under the WiX "Open Source Maintenance
+     Fee", so stay on v5. MSBuild (Visual Studio Build Tools) fetches it from NuGet: no .NET
+     SDK or WiX install needed. Build the app first (build.cmd does). -->
+<Project>
+  <PropertyGroup>
+    <!-- all build output under native\build\windows, none beside the sources -->
+    <BaseIntermediateOutputPath>$(MSBuildThisFileDirectory)..\..\build\windows\installer-obj\</BaseIntermediateOutputPath>
+  </PropertyGroup>
+  <Import Project="Sdk.props" Sdk="WixToolset.Sdk" Version="5.0.2" />
+
+  <PropertyGroup>
+    <OutputType>Package</OutputType>
+    <Configuration Condition=" '$(Configuration)' == '' ">Release</Configuration>
+    <Platform Condition=" '$(Platform)' == '' ">x64</Platform>
+    <InstallerPlatform>x64</InstallerPlatform>
+    <!-- the version is the app's: AssemblyInformationalVersion in app\AssemblyInfo.cs -->
+    <AppVersion>$([System.Text.RegularExpressions.Regex]::Match($([System.IO.File]::ReadAllText('$(MSBuildThisFileDirectory)..\app\AssemblyInfo.cs')), 'AssemblyInformationalVersion\(&quot;([0-9.]+)&quot;\)').Groups[1].Value)</AppVersion>
+    <OutputName>FrameForty-$(AppVersion)</OutputName>
+    <OutputPath>$(MSBuildThisFileDirectory)..\..\build\windows\installer\</OutputPath>
+    <IntermediateOutputPath>$(BaseIntermediateOutputPath)$(Configuration)\</IntermediateOutputPath>
+    <AppDir>$(MSBuildThisFileDirectory)..\..\build\windows\FrameForty\</AppDir>
+    <RepoRoot>$(MSBuildThisFileDirectory)..\..\..\</RepoRoot>
+    <DefineConstants>AppVersion=$(AppVersion);AppDir=$(AppDir);RepoRoot=$(RepoRoot)</DefineConstants>
+    <!-- en-US only; the dialogs come from WixToolset.UI.wixext -->
+    <Cultures>en-US</Cultures>
+    <!-- ICE57 can't tell that a perMachine package (ALLUSERS=1) puts its shortcuts in the
+         all-users Start menu and desktop, and calls them per-user data: a known false positive. -->
+    <SuppressIces>ICE57</SuppressIces>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="WixToolset.UI.wixext" Version="5.0.2" />
+    <PackageReference Include="WixToolset.Netfx.wixext" Version="5.0.2" />
+  </ItemGroup>
+
+  <Target Name="CheckAppBuilt" BeforeTargets="Build">
+    <Error Condition="'$(AppVersion)' == ''" Text="Couldn't read the version from app\AssemblyInfo.cs." />
+    <Error Condition="!Exists('$(AppDir)FrameForty.exe') Or !Exists('$(AppDir)frameforty-engine.dll')"
+           Text="Build the app first: native\windows\build.cmd installer" />
+  </Target>
+
+  <Import Project="Sdk.targets" Sdk="WixToolset.Sdk" Version="5.0.2" />
+</Project>
