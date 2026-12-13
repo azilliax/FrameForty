@@ -1,0 +1,7 @@
+Runs the Nikon Coolscan IV ED (LS-40) film scanner on current macOS, with no Nikon driver: the app talks to the scanner over USB itself.
+
+Slides (MA-20 slide mount adapter) and film strips (SA-21 strip adapter). Infrared dust removal, colour and fade correction for slides, colour and black-and-white negative conversion.
+
+Free software under the GNU General Public License, version 2 only. The scanner commands are derived from the SANE project's coolscan3 backend.
+
+Nikon, Coolscan and the adapter names are trademarks of Nikon Corporation. This app is not made or endorsed by Nikon.

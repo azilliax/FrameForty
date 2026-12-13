@@ -20,11 +20,12 @@ SWIFT_SRC := $(wildcard app/*.swift)
 all: $(BUILD)/libcoolscan.a $(BUILD)/coolscan-native $(APP)
 
 # The macOS app: SwiftUI front end linked with the engine, signed ad hoc for this Mac.
-$(APP): $(SWIFT_SRC) app/Info.plist app/Bridging.h engine/capi.h $(BUILD)/libcoolscan.a
+$(APP): $(SWIFT_SRC) app/Info.plist app/Bridging.h engine/capi.h $(BUILD)/libcoolscan.a $(wildcard app/Resources/*)
 	@mkdir -p $(APP)/Contents/MacOS $(APP)/Contents/Resources
 	$(SWIFTC) -O -parse-as-library -target arm64-apple-macos13.0 -import-objc-header app/Bridging.h \
 		$(SWIFT_SRC) $(BUILD)/libcoolscan.a -lc++ $(LIBS) -o $(APP)/Contents/MacOS/Coolscan
 	cp app/Info.plist $(APP)/Contents/Info.plist
+	cp app/Resources/* $(APP)/Contents/Resources/
 	codesign --force --sign - $(APP)
 
 app: $(APP)

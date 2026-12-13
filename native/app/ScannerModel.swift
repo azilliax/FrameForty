@@ -48,7 +48,9 @@ final class ScannerModel: ObservableObject {
     @Published var shown: URL?
     @Published var files: [URL] = []
     @Published var lastError: String?
-    @Published var showLog = true
+    @Published var showLog = false          // hidden at launch
+    @Published var showThumbnails = false   // the strip of recent scans, hidden at launch
+    private var launched = false
 
     private var job: JobContext?
     let dpis = [2900, 1450, 967, 725, 580, 483, 414, 362, 322, 290]
@@ -110,6 +112,13 @@ final class ScannerModel: ObservableObject {
     }
 
     // MARK: actions
+
+    /// Look for the scanner once when the window first appears.
+    func checkOnLaunch() {
+        guard !launched else { return }
+        launched = true
+        check()
+    }
 
     func check() {
         let conn = connection

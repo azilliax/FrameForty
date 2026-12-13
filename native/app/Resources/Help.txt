@@ -1,0 +1,41 @@
+Coolscan Help
+
+Getting started
+1. Connect the scanner by USB and switch it on. It takes about 30 seconds to get ready after power-on.
+2. Open Coolscan. It looks for the scanner by itself; Device Status shows the scanner, the adapter and whether film is loaded. Press Check to look again (for example after switching the scanner on).
+3. Insert a slide (MA-20) or a strip (SA-21), choose the film type and settings, then press Preview or Scan.
+
+Film
+Auto detects slides, colour negatives and black-and-white negatives from the scan. Choose Slide or Negative to override it.
+
+Scan settings
+- Resolution: 2900 dpi is the scanner's full resolution. Lower resolutions are faster.
+- Rotate: the scanner reads across the film, so landscape pictures come out on their side. Rotate turns the saved files.
+- Remove dust and scratches: on slides and colour negatives, uses the scanner's infrared channel. Black-and-white film blocks infrared, so there dust and scratches are found in the picture itself.
+- Colour correction: sets black and white points and balances the colours (fade correction for old slides). Negatives are always converted to positives.
+- Name: the files' name. Left empty, it's scan_ followed by the date and time.
+
+Files
+Each scan is saved as NAME.tif: the raw, linear 16-bit scan, kept for the archive. With dust removal or colour correction, or for a negative, the finished picture is NAME_final.tif (sRGB). A scan with dust removal also keeps the infrared channel as NAME_ir.tif. A small NAME_proof.png is written for viewing.
+No file is ever overwritten: a name already used gets -2, -3 and so on.
+Saved in shows the folder; Change… picks another, and the folder button shows the files in the Finder.
+Scanner > Process a Saved Scan… (Command-O) runs dust removal, negative conversion and colour correction again on a raw NAME.tif.
+
+Film strips (SA-21)
+Load the strip emulsion side up (the dull side), the end with picture 1 first. The adapter pulls it in by itself.
+- Preview scans the whole strip quickly and shows where the pictures are (NAME-preview_survey.png).
+- Scan scans every picture whole: NAME_1.tif, NAME_2.tif and so on. Most pictures lie partly in two of the scanner's windows; the parts are scanned with the same exposure and focus and joined.
+- The scanner can't reach the very end of some strips. When a picture runs past what it can scan, the log says so. Turning the strip round (other end first, emulsion still up) scans that picture whole as picture 1.
+- The SA-21 ejects a strip by itself after about 10 minutes without use. Load it again before scanning.
+
+View
+View > Show Recent Scans shows the strip of recent scans below the picture. View > Show Log shows the scanner's messages, which help when something goes wrong. Both are also in the bar at the bottom of the window.
+
+Simulated scanner
+Scanner > Use Simulated Scanner runs the app without a scanner, on a built-in simulated LS-40 with a test slide. Simulated Strip Adapter (SA-21) adds a simulated strip of four negatives.
+
+Troubleshooting
+- Scanner not found: check the cable and power, wait 30 seconds after power-on, then press Check. A different USB port, cable or adapter can help.
+- If a scan is interrupted (for example the app was quit mid-scan), the scanner can hang. Switch it off and on before the next scan.
+- "No film": insert a slide or strip. With the SA-21, the strip may have been ejected after sitting idle.
+- The Mac is kept awake while a scan runs, so a long scan isn't paused by sleep.

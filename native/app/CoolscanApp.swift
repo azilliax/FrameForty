@@ -11,10 +11,19 @@ struct CoolscanApp: App {
         WindowGroup("Coolscan") {
             ContentView()
                 .environmentObject(model)
-                .frame(minWidth: 900, minHeight: 600)
+                .frame(minWidth: 900, minHeight: 630)  // the sidebar's settings fit without scrolling
         }
         .commands {
             CommandGroup(replacing: .newItem) {}
+            CommandGroup(replacing: .appInfo) {
+                Button("About Coolscan") { AppText.showAbout() }
+            }
+            CommandGroup(replacing: .help) { HelpMenuItem() }
+            CommandGroup(after: .toolbar) {
+                Toggle("Show Recent Scans", isOn: $model.showThumbnails).keyboardShortcut("r", modifiers: [.command, .option])
+                Toggle("Show Log", isOn: $model.showLog).keyboardShortcut("l", modifiers: [.command, .option])
+                Divider()
+            }
             CommandMenu("Scanner") {
                 Button("Check") { model.check() }.keyboardShortcut("k").disabled(model.busy)
                 Button("Preview") { model.preview() }.keyboardShortcut("p").disabled(model.busy)
@@ -31,6 +40,72 @@ struct CoolscanApp: App {
                 Toggle("Simulated Strip Adapter (SA-21)", isOn: $model.simulateStrip).disabled(!model.simulate)
             }
         }
+
+        Window("Coolscan Help", id: "help") {
+            TextFileView(name: "Help")
+        }
+        .defaultSize(width: 620, height: 680)
+    }
+}
+
+/// The About panel and Help window show text files from the app bundle (app/Resources),
+/// so their wording can be changed without touching the code.
+enum AppText {
+    static func load(_ name: String) -> String {
+        guard let url = Bundle.main.url(forResource: name, withExtension: "txt"),
+              let text = try? String(contentsOf: url, encoding: .utf8) else {
+            return "\(name).txt is missing from the app bundle."
+        }
+        return text.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    /// Short lines standing alone after a blank line (no final full stop) are headings: bold.
+    static func styled(_ text: String) -> AttributedString {
+        var out = AttributedString()
+        let lines = text.components(separatedBy: "\n")
+        for (i, line) in lines.enumerated() {
+            var part = AttributedString(line + (i + 1 < lines.count ? "\n" : ""))
+            let heading = (i == 0 || lines[i - 1].isEmpty) && !line.isEmpty && line.count < 40
+                && !line.hasPrefix("-") && !".:;".contains(line.last!)
+            if heading { part.font = .system(i == 0 ? .title3 : .headline).bold() }
+            out += part
+        }
+        return out
+    }
+
+    static func showAbout() {
+        let style = NSMutableParagraphStyle()
+        style.alignment = .center
+        // Label colour, so the text follows light and dark mode (plain text would stay black).
+        let credits = NSAttributedString(string: load("About"), attributes: [
+            .font: NSFont.systemFont(ofSize: NSFont.smallSystemFontSize),
+            .foregroundColor: NSColor.labelColor,
+            .paragraphStyle: style,
+        ])
+        NSApp.orderFrontStandardAboutPanel(options: [.credits: credits])
+        NSApp.activate(ignoringOtherApps: true)
+    }
+}
+
+struct HelpMenuItem: View {
+    @Environment(\.openWindow) private var openWindow
+    var body: some View {
+        Button("Coolscan Help") { openWindow(id: "help") }.keyboardShortcut("?", modifiers: .command)
+    }
+}
+
+struct TextFileView: View {
+    let name: String
+    var body: some View {
+        ScrollView {
+            Text(AppText.styled(AppText.load(name)))
+                .font(.body)
+                .lineSpacing(3)
+                .textSelection(.enabled)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(24)
+        }
+        .background(Color(nsColor: .textBackgroundColor))
     }
 }
 
@@ -38,17 +113,21 @@ struct ContentView: View {
     @EnvironmentObject var model: ScannerModel
 
     var body: some View {
-        NavigationSplitView {
-            Sidebar()
-                .navigationSplitViewColumnWidth(min: 260, ideal: 290, max: 360)
-        } detail: {
+        // A fixed sidebar: the settings are always visible (no button to collapse them).
+        HStack(spacing: 0) {
+            Sidebar().frame(width: 290)
+            Divider()
             VStack(spacing: 0) {
                 Viewer()
-                Thumbnails()
+                if model.showThumbnails { Thumbnails() }
                 Divider()
                 StatusBar()
                 if model.showLog { LogView().frame(height: 150) }
             }
+        }
+        .onAppear {
+            model.checkOnLaunch()
+            Snapshot.scheduleIfRequested()
         }
         .alert("Something went wrong", isPresented: Binding(get: { model.lastError != nil },
                                                             set: { if !$0 { model.lastError = nil } })) {
@@ -63,8 +142,27 @@ struct Sidebar: View {
     @EnvironmentObject var model: ScannerModel
 
     var body: some View {
+        // The settings scroll; Preview and Scan stay pinned at the bottom of the pane.
+        VStack(spacing: 0) {
+            settings
+            Divider()
+            HStack {
+                Button("Preview") { model.preview() }
+                Spacer()
+                Button("Scan") { model.scan() }
+                    .keyboardShortcut(.defaultAction)
+                    .buttonStyle(.borderedProminent)
+            }
+            .controlSize(.large)
+            .disabled(model.busy)
+            .padding(.horizontal, 20)
+            .padding(.vertical, 12)
+        }
+    }
+
+    private var settings: some View {
         Form {
-            Section("Scanner") {
+            Section("Device Status") {
                 Text(model.statusText)
                     .font(.callout)
                     .foregroundStyle(.secondary)
@@ -79,14 +177,13 @@ struct Sidebar: View {
                     Label("Simulated scanner", systemImage: "testtube.2").foregroundStyle(.orange)
                 }
             }
-            Section("Film") {
+            Section("Scan") {
                 Picker("Film", selection: $model.film) {
                     ForEach(FilmChoice.allCases) { Text($0.rawValue).tag($0) }
                 }
                 .pickerStyle(.segmented)
                 .labelsHidden()
-            }
-            Section("Scan") {
+                .help("Film type: Auto detects slides and colour or black-and-white negatives")
                 Picker("Resolution", selection: $model.dpi) {
                     Text("2900 dpi (full)").tag(0)
                     ForEach(model.dpis.dropFirst(), id: \.self) { Text("\($0) dpi").tag($0) }
@@ -102,31 +199,23 @@ struct Sidebar: View {
                 TextField("Name", text: $model.name, prompt: Text("automatic"))
             }
             Section {
+                Text((model.folder.path as NSString).abbreviatingWithTildeInPath)
+                    .font(.callout)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+                    .help(model.folder.path)
+            } header: {
                 HStack {
-                    Button("Preview") { model.preview() }
-                    Spacer()
-                    Button("Scan") { model.scan() }
-                        .keyboardShortcut(.defaultAction)
-                        .buttonStyle(.borderedProminent)
-                }
-                .disabled(model.busy)
-                Button("Process a Saved Scan…") { model.processFile() }.disabled(model.busy)
-            }
-            Section("Saved in") {
-                HStack {
-                    Text(model.folder.path)
-                        .font(.caption)
-                        .lineLimit(2)
-                        .truncationMode(.middle)
+                    Text("Saved in")
                     Spacer()
                     Button("Change…") { model.chooseFolder() }.disabled(model.busy)
+                    Button { NSWorkspace.shared.activateFileViewerSelecting([model.shown ?? model.folder]) } label: {
+                        Image(systemName: "folder")
+                    }
+                    .help("Show in Finder")
+                    .accessibilityLabel("Show in Finder")
                 }
-                Button("Show in Finder") { NSWorkspace.shared.activateFileViewerSelecting([model.shown ?? model.folder]) }
-            }
-            Section {
-                Text("Each scan is saved as NAME.tif (the raw scan, kept for the archive) and, with dust removal or colour correction, NAME_final.tif. Negatives are detected and converted. With the SA-21 strip adapter, Preview shows the whole strip with its pictures found, and Scan scans every picture whole (NAME_1.tif, NAME_2.tif …), joining the parts that lie in neighbouring windows.")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
+                .controlSize(.small)
             }
         }
         .formStyle(.grouped)
@@ -211,7 +300,10 @@ struct StatusBar: View {
                 Text("Ready").foregroundStyle(.secondary)
             }
             Spacer()
-            Toggle("Log", isOn: $model.showLog).toggleStyle(.button).controlSize(.small)
+            Toggle(isOn: $model.showThumbnails) { Label("Recent", systemImage: "photo.on.rectangle") }
+                .toggleStyle(.button).controlSize(.small).help("Show the recent scans")
+            Toggle(isOn: $model.showLog) { Label("Log", systemImage: "text.alignleft") }
+                .toggleStyle(.button).controlSize(.small).help("Show the log")
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 6)
@@ -241,6 +333,50 @@ struct LogView: View {
             .onChange(of: model.log.count) { _ in
                 if let last = model.log.last { proxy.scrollTo(last.id, anchor: .bottom) }
             }
+        }
+    }
+}
+
+/// Development aid: with COOLSCAN_SNAPSHOT=/path/file.png in the environment, the app draws
+/// a window into that PNG a few seconds after launch and quits, to check the layout without
+/// screen-recording permission. COOLSCAN_SNAPSHOT_APPEARANCE = dark / light;
+/// COOLSCAN_SNAPSHOT_WINDOW = help or about (default: the main window).
+enum Snapshot {
+    static func scheduleIfRequested() {
+        let env = ProcessInfo.processInfo.environment
+        guard let path = env["COOLSCAN_SNAPSHOT"] else { return }
+        if let a = env["COOLSCAN_SNAPSHOT_APPEARANCE"] {
+            NSApp.appearance = NSAppearance(named: a == "dark" ? .darkAqua : .aqua)
+        }
+        let want = env["COOLSCAN_SNAPSHOT_WINDOW"] ?? "main"
+        DispatchQueue.main.asyncAfter(deadline: .now() + 3) {
+            if let main = NSApp.windows.first(where: { $0.title == "Coolscan" }) {
+                var f = main.frame
+                f.size = NSSize(width: 1000, height: 860)
+                if let h = env["COOLSCAN_SNAPSHOT_HEIGHT"].flatMap(Double.init) { f.size.height = h }
+                main.setFrame(f, display: true)
+            }
+            if want == "about" { AppText.showAbout() }
+            if want == "help", let item = NSApp.mainMenu?.items.last?.submenu?.items.first(where: { $0.title == "Coolscan Help" }),
+               let menu = item.menu {
+                menu.performActionForItem(at: menu.index(of: item))
+            }
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 5) {
+            let window = NSApp.windows.first { w in
+                guard w.isVisible else { return false }
+                switch want {
+                case "help": return w.title == "Coolscan Help"
+                case "about": return w is NSPanel
+                default: return w.title == "Coolscan"
+                }
+            }
+            if let view = window?.contentView?.superview ?? window?.contentView,
+               let rep = view.bitmapImageRepForCachingDisplay(in: view.bounds) {
+                view.cacheDisplay(in: view.bounds, to: rep)
+                try? rep.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: path))
+            }
+            NSApp.terminate(nil)
         }
     }
 }
