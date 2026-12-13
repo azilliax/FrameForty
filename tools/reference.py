@@ -38,6 +38,8 @@ from coolscan import cli  # noqa: E402
 
 REF = os.path.join(ROOT, "reference")
 NATIVE = os.path.join(ROOT, "native", "build", "coolscan-native")
+if sys.platform == "win32":  # native\windows\build.cmd
+    NATIVE = os.path.join(ROOT, "native", "build", "windows", "coolscan-native.exe")
 USE_NATIVE = False
 THUMB = 16
 SKIP = ("_final", "_ir", "_proof", "_mask", "_survey")

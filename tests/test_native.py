@@ -1,6 +1,6 @@
 """The native (C++) engine must match the Python one on the simulator, byte for byte.
 
-Skipped when the native tool isn't built (`make -C native`).
+Skipped when the native tool isn't built (`make -C native`, or `native/windows/build.cmd` on Windows).
 """
 import os
 import re
@@ -14,6 +14,8 @@ from PIL import Image
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 NATIVE = os.path.join(ROOT, "native", "build", "coolscan-native")
+if sys.platform == "win32":  # native\windows\build.cmd
+    NATIVE = os.path.join(ROOT, "native", "build", "windows", "coolscan-native.exe")
 
 pytestmark = pytest.mark.skipif(not os.path.exists(NATIVE), reason="native engine not built")
 
