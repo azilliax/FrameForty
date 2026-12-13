@@ -2,6 +2,7 @@
 # Tools only (clang++, swiftc; no Xcode, CMake or Homebrew).
 #   make          engine + coolscan-native
 #   make test     build and run the engine tests
+#   make dist     universal (Apple Silicon + Intel) app in a disk image: build/dist/
 #   make clean
 
 CXX      ?= clang++
@@ -61,4 +62,35 @@ icon:
 	done
 	iconutil -c icns $(BUILD)/AppIcon.iconset -o app/Resources/AppIcon.icns
 
-.PHONY: all app test clean icon
+# Distribution: the app built for both arm64 and x86_64 (each engine object built twice,
+# joined with lipo), signed ad hoc, in a compressed disk image with an Applications link.
+VERSION  := $(shell /usr/libexec/PlistBuddy -c "Print CFBundleShortVersionString" app/Info.plist)
+DIST     := $(BUILD)/dist
+DMG      := $(DIST)/FrameForty-$(VERSION).dmg
+DIST_APP := $(DIST)/stage/FrameForty.app
+ARCHS    := arm64 x86_64
+
+$(DIST)/%/libcoolscan.a: $(ENGINE_SRC) $(wildcard engine/*.hpp)
+	@mkdir -p $(DIST)/$*/obj
+	for f in $(ENGINE_SRC); do \
+	  $(CXX) $(CXXFLAGS) -arch $* -mmacosx-version-min=13.0 -c $$f -o $(DIST)/$*/obj/$$(basename $$f .cpp).o || exit 1; \
+	done
+	ar rcs $@ $(DIST)/$*/obj/*.o
+
+$(DIST)/%/FrameForty: $(SWIFT_SRC) app/Bridging.h engine/capi.h $(DIST)/%/libcoolscan.a
+	$(SWIFTC) -O -parse-as-library -target $*-apple-macos13.0 -import-objc-header app/Bridging.h \
+		$(SWIFT_SRC) $(DIST)/$*/libcoolscan.a -lc++ $(LIBS) -o $@
+
+dist: $(ARCHS:%=$(DIST)/%/FrameForty) app/Info.plist $(wildcard app/Resources/*)
+	@mkdir -p $(DIST_APP)/Contents/MacOS $(DIST_APP)/Contents/Resources
+	lipo -create $(ARCHS:%=$(DIST)/%/FrameForty) -output $(DIST_APP)/Contents/MacOS/FrameForty
+	cp app/Info.plist $(DIST_APP)/Contents/Info.plist
+	cp app/Resources/* $(DIST_APP)/Contents/Resources/
+	codesign --force --sign - $(DIST_APP)
+	ln -sfn /Applications $(DIST)/stage/Applications
+	hdiutil create -volname "FrameForty $(VERSION)" -srcfolder $(DIST)/stage -fs HFS+ -format UDZO -ov $(DMG)
+	@echo "Built $(DMG)"
+
+.SECONDARY: $(ARCHS:%=$(DIST)/%/libcoolscan.a)  # keep them between runs
+
+.PHONY: all app test clean icon dist

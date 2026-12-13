@@ -13,7 +13,7 @@ There are two parts:
 
 | | What | Runs on |
 |---|---|---|
-| **FrameForty app** (`native/`) | A native macOS app (SwiftUI) on a C++ engine | macOS 13 or newer, Apple Silicon |
+| **FrameForty app** (`native/`) | A native macOS app (SwiftUI) on a C++ engine | macOS 13 or newer (Apple Silicon; the disk image also runs on Intel) |
 | **`coolscan` tools** (`coolscan/`) | The original Python command-line tools, plus a local web interface | macOS, Windows 11 |
 
 Both do the same scanning and processing; the app is 5–7 times faster at processing. A native Windows version is planned.
@@ -29,6 +29,7 @@ You need only Apple's Command Line Tools (no Xcode, Homebrew or other downloads)
 ```bash
 make -C native          # builds native/build/FrameForty.app and the coolscan-native command
 make -C native test     # engine tests
+make -C native dist     # universal app (Apple Silicon + Intel) in native/build/dist/FrameForty-VERSION.dmg
 ```
 
 `native/build/FrameForty.app` is a single, self-contained app: drag it into Applications. It's signed for the Mac it was built on only; on another Mac, allow it once in System Settings › Privacy & Security.
