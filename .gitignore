@@ -21,3 +21,6 @@ sa21_retest/
 sa21_stitch/
 scans/
 strip*/
+
+# Development notes, kept locally only (removed from the history on 2026-12-13)
+CLAUDE.md
