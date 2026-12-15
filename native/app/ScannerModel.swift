@@ -32,6 +32,13 @@ final class ScannerModel: ObservableObject {
     @Published var rotate = 0
     @Published var dust = true              // infrared dust removal (B&W: from the picture)
     @Published var color = true
+    // Exposure in half stops on top of the metered exposure (0 = Auto). Not saved: each launch
+    // starts at Auto, like the other scan settings.
+    @Published var exposureHalfStops = 0
+    static let exposures: [(halfStops: Int, label: String)] = [
+        (-4, "−2 stops (darker)"), (-3, "−1½ stops"), (-2, "−1 stop"), (-1, "−½ stop"), (0, "Auto (metered)"),
+        (1, "+½ stop"), (2, "+1 stop"), (3, "+1½ stops"), (4, "+2 stops (brighter)"),
+    ]
     @Published var simulate = UserDefaults.standard.bool(forKey: "simulate") {
         didSet { UserDefaults.standard.set(simulate, forKey: "simulate") }
     }
@@ -193,7 +200,8 @@ final class ScannerModel: ObservableObject {
         let conn = connection
         let filmCode: Int32 = film == .auto ? -1 : film == .negative ? 1 : 0
         let req = (preview: preview, dpi: preview ? 0 : dpi, film: preview && film == .auto ? 0 : filmCode,
-                   rotate: rotate, dust: dust && !preview, color: color && !preview, keepRaw: keepRaw)
+                   rotate: rotate, dust: dust && !preview, color: color && !preview, keepRaw: keepRaw,
+                   exposureEv: Double(exposureHalfStops) / 2)  // previews too, to see its effect
         run(preview ? "Preview" : "Scan") { ctx in
             var result = cs_scan_result()
             let rc: Int32 = out.withCString { path in
@@ -201,7 +209,7 @@ final class ScannerModel: ObservableObject {
                                         rotate: Int32(req.rotate), infrared: req.dust ? 1 : 0, autofocus: -1,
                                         color: req.color ? 1 : 0, dust: req.dust ? 1 : 0, proof: 0, frame: 0,
                                         strip_preview: 1, pictures: nil, keep_raw: req.keepRaw ? 1 : 0,
-                                        exposure_ev: 0, out_path: path)
+                                        exposure_ev: req.exposureEv, out_path: path)
                 return withUnsafePointer(to: conn) { c in
                     Self.withProgress(ctx) { cb, ptr in cs_scan(c, &r, cb, ptr, &result) }
                 }

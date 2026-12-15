@@ -197,6 +197,10 @@ struct Sidebar: View {
                 }
                 Toggle("Remove dust and scratches", isOn: $model.dust)
                 Toggle("Colour correction", isOn: $model.color)
+                Picker("Exposure", selection: $model.exposureHalfStops) {
+                    ForEach(ScannerModel.exposures, id: \.halfStops) { Text($0.label).tag($0.halfStops) }
+                }
+                .help("Auto meters each picture so its highlights don't clip. Brighter or darker adjusts that exposure; brighter can clip highlights.")
                 TextField("Name", text: $model.name, prompt: Text("automatic"))
             }
             Section {
