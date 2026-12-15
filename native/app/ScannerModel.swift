@@ -201,7 +201,7 @@ final class ScannerModel: ObservableObject {
                                         rotate: Int32(req.rotate), infrared: req.dust ? 1 : 0, autofocus: -1,
                                         color: req.color ? 1 : 0, dust: req.dust ? 1 : 0, proof: 0, frame: 0,
                                         strip_preview: 1, pictures: nil, keep_raw: req.keepRaw ? 1 : 0,
-                                        out_path: path)
+                                        exposure_ev: 0, out_path: path)
                 return withUnsafePointer(to: conn) { c in
                     Self.withProgress(ctx) { cb, ptr in cs_scan(c, &r, cb, ptr, &result) }
                 }

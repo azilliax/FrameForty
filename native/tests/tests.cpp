@@ -156,6 +156,43 @@ int main() {
         CHECK(s.exposure_rgb[0] < 1200);
     });
 
+    test("exposure adjustment scales the metered exposure by 2^EV", [](bool& ok) {
+        auto mean = [](const Image& img) {
+            double sum = 0;
+            for (auto v : img.px) sum += v;
+            return sum / double(img.px.size());
+        };
+        auto scan = [](double ev, std::array<double, 3>& exposure) {
+            SimOptions o;
+            o.brightness = 1.6;
+            auto cs = sim(o);
+            ScanSettings s;
+            s.resolution = 290;
+            RunOptions r;
+            r.exposure_ev = ev;
+            Image img = run_scan(*cs, s, r);
+            exposure = s.exposure_rgb;
+            return img;
+        };
+        std::array<double, 3> e0, eminus, eplus;
+        Image i0 = scan(0, e0), iminus = scan(-1, eminus), iplus = scan(0.5, eplus);
+        for (int k = 0; k < 3; k++) {
+            CHECK(std::fabs(eminus[size_t(k)] / e0[size_t(k)] - 0.5) < 1e-9);
+            CHECK(std::fabs(eplus[size_t(k)] / e0[size_t(k)] - std::sqrt(2.0)) < 1e-9);
+        }
+        double r = mean(iminus) / mean(i0);  // linear data: half the light, half the values
+        CHECK(r > 0.45 && r < 0.55);
+        CHECK(mean(iplus) > mean(i0) * 1.2);
+        bool threw = false;
+        try {
+            std::array<double, 3> e;
+            scan(4, e);
+        } catch (const std::invalid_argument&) {
+            threw = true;
+        }
+        CHECK(threw);
+    });
+
     test("autofocus reads the position back", [](bool& ok) {
         auto cs = sim();
         ScanSettings s;

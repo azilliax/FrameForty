@@ -32,6 +32,8 @@ def load(path):
     ("ms.tif", ["scan", "--simulate", "--dpi", "1450", "--samples", "4", "--exposure", "900", "900", "800"]),
     ("dark.tif", ["scan", "--simulate", "--dpi", "580", "--sim-brightness", "0.3", "--rotate", "270"]),
     ("dc.tif", ["scan", "--simulate", "--dpi", "725", "--dust", "--color", "--proof", "--save-mask"]),
+    ("ev.tif", ["scan", "--simulate", "--dpi", "725", "--exposure-ev", "-1.5"]),
+    ("evp.png", ["preview", "--simulate", "--exposure-ev", "0.5"]),
 ])
 def test_native_matches_python(tmp_path, name, args):
     py, cc = tmp_path / ("py_" + name), tmp_path / ("cc_" + name)
@@ -178,6 +180,7 @@ def _strip_log(text):
     ("default", ["--dpi", "1450", "--dust", "--color", "--pictures", "2,3", "--proof", "--save-mask"]),
     ("w5_located", ["--dpi", "2900", "--pictures", "3"]),
     ("overlap20", ["--survey-only"]),
+    ("default", ["--dpi", "580", "--pictures", "2", "--exposure-ev", "-0.5"]),
 ])
 def test_native_strip_matches_python(tmp_path, name, extra):
     """Whole strips on the simulated SA-21: same survey, plan, joins and files as Python;

@@ -24,6 +24,7 @@ struct ScanJob {
     std::optional<std::array<double, 3>> exposure;  // none: metered
     bool meter = true;
     std::optional<bool> meter_balance;
+    double exposure_ev = 0.0;       // adjustment in stops on top of the metered (or given) exposure
     bool color = false;             // colour correction into NAME_final.tif (+ balanced metering)
     bool dust = false;              // dust removal into NAME_final.tif (implies infrared)
     double sensitivity = 1.0, strength = 1.0, saturation = 1.0;

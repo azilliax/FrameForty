@@ -43,7 +43,12 @@ struct RunOptions {
     std::optional<bool> meter_balance;  // none: on when colour correction is on
     bool color = false;
     int depth = 0;                      // 0 = the scanner's maximum, 8 = 8-bit
+    double exposure_ev = 0.0;           // adjustment in stops, after metering (or of a given exposure)
 };
+
+// Exposure adjusted by `ev` stops (x 2^ev on every channel, so the balance is kept). Logs it.
+std::array<double, 3> adjust_exposure(const std::array<double, 3>& rgb, double ev);
+void check_exposure_ev(double ev);  // -3 ... +3, else invalid_argument
 
 // Log the share of clipped highlights (a warning above 0.5%).
 void log_clipping(const Image& img);

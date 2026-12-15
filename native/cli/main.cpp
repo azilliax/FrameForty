@@ -49,7 +49,8 @@ const char* USAGE =
     "common: --simulate [--sim-frames N] [--sim-no-film] [--sim-brightness X], -v, --trace,\n"
     "        --read-kb KB, --frame-offset UNITS\n"
     "preview/scan: -o FILE, --dpi N, --frame N, --frame-shift MM, --negative | --positive,\n"
-    "        --autofocus | --no-autofocus, --focus N, --exposure R G B, --no-meter, --rotate 0|90|180|270\n"
+    "        --autofocus | --no-autofocus, --focus N, --exposure R G B, --no-meter, --rotate 0|90|180|270,\n"
+    "        --exposure-ev EV (adjust the metered exposure by -3..+3 stops)\n"
     "scan:   --infrared, --depth 8|max, --samples N, --ae, --aewb, --proof, --dust, --color, --meter-balance\n"
     "strip:  as scan, plus --pictures 1,3 --survey-only --survey-dpi N --margin MM\n"
     "        (scan with the SA-21 and no --frame does the same)\n"
@@ -60,7 +61,7 @@ const char* USAGE =
 const char* VALUED[] = {"-o", "--out", "--dpi", "--frame", "--frame-shift", "--focus", "--rotate", "--read-kb",
                         "--frame-offset", "--sim-frames", "--sim-brightness", "--depth", "--samples",
                         "--ir", "--sensitivity", "--strength", "--saturation", "--pictures", "--survey-dpi",
-                        "--margin", "--sim-strip-opts"};
+                        "--margin", "--sim-strip-opts", "--exposure-ev"};
 
 Args parse(int argc, char** argv) {
     Args a;
@@ -126,6 +127,7 @@ ScanJob job_from_args(const Args& a, bool preview) {
         for (int k = 0; k < 3; k++) e[size_t(k)] = std::atof(a.exposure[size_t(k)].c_str());
         j.exposure = e;
     }
+    j.exposure_ev = std::atof(a.get("--exposure-ev", "0").c_str());
     j.meter = !a.has("--no-meter");
     if (a.has("--meter-balance")) j.meter_balance = true;
     if (a.has("--no-meter-balance")) j.meter_balance = false;

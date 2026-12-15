@@ -140,6 +140,7 @@ int cs_scan(const cs_connection* c, const cs_scan_request* r, cs_progress_fn pro
         j.frame = r->frame;
         j.strip_preview = r->strip_preview != 0;
         j.keep_raw = r->keep_raw != 0;
+        j.exposure_ev = r->exposure_ev;
         if (r->pictures)
             for (const char* p = r->pictures; *p;) {
                 char* e;

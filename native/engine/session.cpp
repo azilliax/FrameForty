@@ -2,6 +2,8 @@
 #include "session.hpp"
 
 #include <algorithm>
+#include <cmath>
+#include <stdexcept>
 
 namespace cs {
 
@@ -144,13 +146,33 @@ void log_clipping(const Image& img) {
          100 * clip[0], 100 * clip[1], 100 * clip[2], mx > 0.005 ? " - consider a lower exposure" : "");
 }
 
+void check_exposure_ev(double ev) {
+    if (!(ev >= -3.0 && ev <= 3.0))
+        throw std::invalid_argument(strf("exposure adjustment must be between -3 and +3 stops, not %g", ev));
+}
+
+std::array<double, 3> adjust_exposure(const std::array<double, 3>& rgb, double ev) {
+    if (ev == 0.0) return rgb;
+    double f = std::pow(2.0, ev);
+    std::array<double, 3> out{rgb[0] * f, rgb[1] * f, rgb[2] * f};
+    logf(Level::Info, "exposure adjusted by %+.2g EV (x%.3f): R,G,B = %.0f, %.0f, %.0f", ev, f, out[0], out[1], out[2]);
+    return out;
+}
+
 Image run_scan(Coolscan& cs, ScanSettings& s, const RunOptions& r, Geometry* g_out, const Progress& progress) {
+    check_exposure_ev(r.exposure_ev);
     if (!s.preview) s.depth = r.depth == 8 ? 8 : cs.info.maxbits;
     if (r.meter && !s.ae && !s.aewb) {
         MeterOptions m;
         m.balance = r.meter_balance.value_or(r.color);
         s.exposure_rgb = meter_exposure(cs, s, m, progress);
         s.exposure = 1.0;
+    }
+    if (r.exposure_ev != 0.0) {
+        if (s.ae || s.aewb)
+            logf(Level::Warning, "the exposure adjustment isn't used with the scanner's auto-exposure (--ae / --aewb)");
+        else
+            s.exposure_rgb = adjust_exposure(s.exposure_rgb, r.exposure_ev);
     }
     Geometry g;
     Image img = read_scan(cs, s, &g, progress);

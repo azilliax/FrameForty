@@ -137,24 +137,37 @@
                                     <Grid.RowDefinitions>
                                         <RowDefinition />
                                         <RowDefinition />
-                                        <RowDefinition />
                                     </Grid.RowDefinitions>
                                     <Label Grid.Row="0" Content="_Resolution" Target="{Binding ElementName=Res}" Padding="0" VerticalAlignment="Center" />
                                     <ComboBox x:Name="Res" Grid.Row="0" Grid.Column="1" ItemsSource="{Binding Resolutions}"
                                               DisplayMemberPath="Label" SelectedValuePath="Value" SelectedValue="{Binding Dpi}" Margin="0,0,0,6" />
                                     <Label Grid.Row="1" Content="R_otate" Target="{Binding ElementName=Rot}" Padding="0" VerticalAlignment="Center" />
                                     <ComboBox x:Name="Rot" Grid.Row="1" Grid.Column="1" ItemsSource="{Binding Rotations}"
-                                              DisplayMemberPath="Label" SelectedValuePath="Value" SelectedValue="{Binding Rotate}" Margin="0,0,0,6" />
-                                    <Label Grid.Row="2" Content="_Name" Target="{Binding ElementName=NameBox}" Padding="0" VerticalAlignment="Center" />
-                                    <Grid Grid.Row="2" Grid.Column="1">
+                                              DisplayMemberPath="Label" SelectedValuePath="Value" SelectedValue="{Binding Rotate}" />
+                                </Grid>
+                                <CheckBox Content="Remove _dust and scratches" IsChecked="{Binding Dust}" Margin="0,0,0,6" />
+                                <CheckBox Content="_Colour correction" IsChecked="{Binding Color}" Margin="0,0,0,8" />
+                                <Grid>
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="76" />
+                                        <ColumnDefinition Width="*" />
+                                    </Grid.ColumnDefinitions>
+                                    <Grid.RowDefinitions>
+                                        <RowDefinition />
+                                        <RowDefinition />
+                                    </Grid.RowDefinitions>
+                                    <Label Grid.Row="0" Content="_Exposure" Target="{Binding ElementName=Expo}" Padding="0" VerticalAlignment="Center" />
+                                    <ComboBox x:Name="Expo" Grid.Row="0" Grid.Column="1" ItemsSource="{Binding Exposures}"
+                                              DisplayMemberPath="Label" SelectedValuePath="Value" SelectedValue="{Binding ExposureHalfStops}" Margin="0,0,0,6"
+                                              ToolTip="Auto meters each picture so its highlights don't clip. Brighter or darker adjusts that exposure; brighter can clip highlights." />
+                                    <Label Grid.Row="1" Content="_Name" Target="{Binding ElementName=NameBox}" Padding="0" VerticalAlignment="Center" />
+                                    <Grid Grid.Row="1" Grid.Column="1">
                                         <TextBox x:Name="NameBox" Text="{Binding Name, UpdateSourceTrigger=PropertyChanged}" Padding="2,2" />
                                         <TextBlock Text="automatic" IsHitTestVisible="False" Margin="6,0,0,0" VerticalAlignment="Center"
                                                    Foreground="{DynamicResource {x:Static SystemColors.GrayTextBrushKey}}"
                                                    Visibility="{Binding Name, Converter={StaticResource VisibleWhen}, ConverterParameter=invert}" />
                                     </Grid>
                                 </Grid>
-                                <CheckBox Content="Remove _dust and scratches" IsChecked="{Binding Dust}" Margin="0,0,0,6" />
-                                <CheckBox Content="_Colour correction" IsChecked="{Binding Color}" />
                             </StackPanel>
                         </Border>
 

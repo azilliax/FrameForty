@@ -7,6 +7,7 @@
 //   COOLSCAN_SNAPSHOT_SHOW     log,recent: open those panes
 //   COOLSCAN_SNAPSHOT_SIMULATE 1: the simulated scanner; "strip": with the SA-21 strip
 //   COOLSCAN_SNAPSHOT_FOLDER   scans go here instead of the saved folder
+//   COOLSCAN_SNAPSHOT_EXPOSURE the Exposure setting in half stops (-4 ... 4; 0 = Auto)
 //   COOLSCAN_SNAPSHOT_RUN      preview, scan, driver-install or driver-remove: run it (after
 //                              Check) before the snapshot (the driver ones change the real
 //                              scanner's driver, through the administrator prompt)
@@ -31,6 +32,8 @@ namespace FrameForty
             string sim = Env("_SIMULATE");
             if (!string.IsNullOrEmpty(sim) || Env("_FOLDER") != null)
                 model.UseForSession(!string.IsNullOrEmpty(sim) ? true : model.Simulate, sim == "strip", Env("_FOLDER"));
+            int halfStops;
+            if (int.TryParse(Env("_EXPOSURE"), out halfStops)) model.ExposureHalfStops = halfStops;
             string show = Env("_SHOW") ?? "";
             model.ShowLog = show.Contains("log");
             model.ShowThumbnails = show.Contains("recent");

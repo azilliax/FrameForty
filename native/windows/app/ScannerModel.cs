@@ -105,6 +105,19 @@ namespace FrameForty
         bool color = true;
         public bool Color { get { return color; } set { SetField(ref color, value); } }
 
+        /// Exposure in half stops on top of the metered exposure (0 = Auto). Not saved: each
+        /// launch starts at Auto, like the other scan settings.
+        public List<Choice> Exposures { get; } = new List<Choice>
+        {
+            new Choice { Value = -4, Label = "−2 stops (darker)" }, new Choice { Value = -3, Label = "−1½ stops" },
+            new Choice { Value = -2, Label = "−1 stop" }, new Choice { Value = -1, Label = "−½ stop" },
+            new Choice { Value = 0, Label = "Auto (metered)" },
+            new Choice { Value = 1, Label = "+½ stop" }, new Choice { Value = 2, Label = "+1 stop" },
+            new Choice { Value = 3, Label = "+1½ stops" }, new Choice { Value = 4, Label = "+2 stops (brighter)" },
+        };
+        int exposureHalfStops;
+        public int ExposureHalfStops { get { return exposureHalfStops; } set { SetField(ref exposureHalfStops, value); } }
+
         bool simulate;
         public bool Simulate
         {
@@ -448,6 +461,7 @@ namespace FrameForty
                 Dust = dust && !preview,
                 Color = color && !preview,
                 KeepRaw = keepRaw,
+                ExposureEv = exposureHalfStops / 2.0,  // previews too, to see its effect
                 StripPreview = true,
                 OutPath = outPath,
             };

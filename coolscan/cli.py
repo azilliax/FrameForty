@@ -166,6 +166,18 @@ def build_settings(args, preview: bool) -> ScanSettings:
     return s
 
 
+def adjust_exposure(rgb, ev: float):
+    """Exposure scaled by `ev` stops (x 2**ev on every channel, so the balance is kept)."""
+    if not -3 <= ev <= 3:
+        raise ValueError(f"exposure adjustment must be between -3 and +3 stops, not {ev:g}")
+    if ev == 0:
+        return tuple(rgb)
+    f = 2.0 ** ev
+    out = tuple(v * f for v in rgb)
+    log.info("exposure adjusted by %+.2g EV (x%.3f): R,G,B = %.0f, %.0f, %.0f", ev, f, *out)
+    return out
+
+
 def run_scan(cs: Coolscan, s: ScanSettings, args):
     i = cs.info
     if not s.preview:
@@ -176,6 +188,11 @@ def run_scan(cs: Coolscan, s: ScanSettings, args):
             balance = bool(getattr(args, "color", False))
         s.exposure_rgb = meter_exposure(cs, s, balance=balance)
         s.exposure = 1.0
+    ev = getattr(args, "exposure_ev", 0.0) or 0.0
+    if ev and (s.ae or s.aewb):
+        log.warning("the exposure adjustment isn't used with the scanner's auto-exposure (--ae / --aewb)")
+    else:
+        s.exposure_rgb = adjust_exposure(s.exposure_rgb, ev)
     img, g = read_scan(cs, s)
     full = 65535 if g.bytes_per_pixel == 2 else 255
     if i.n_frames > 1 and looks_empty(img, full):
@@ -362,6 +379,7 @@ def cmd_strip(args) -> int:
                 exp = meter_exposure(cs, ps, balance=balance)
             else:
                 exp = tuple(s.exposure_rgb)
+            exp = adjust_exposure(exp, args.exposure_ev)  # the survey keeps its own metering
             print(f"Picture {pic.number}: {len(parts)} part(s), focus {focus}, "
                   f"exposure R,G,B = {exp[0]:.0f}, {exp[1]:.0f}, {exp[2]:.0f}")
             pieces = []
@@ -621,6 +639,8 @@ def make_parser() -> argparse.ArgumentParser:
                              "skipped with --exposure, --ae or --aewb)")
         sp.add_argument("--focus", type=int, help="set an explicit focus position")
         sp.add_argument("--exposure", type=float, nargs=3, metavar=("R", "G", "B"), help="per-channel exposure (default 1200 1200 1000)")
+        sp.add_argument("--exposure-ev", type=float, default=0.0, metavar="EV",
+                        help="adjust the metered (or given) exposure by -3..+3 stops (default 0)")
         sp.add_argument("--rotate", type=int, choices=(0, 90, 180, 270), default=0, help="rotate output clockwise")
 
     pv = sub.add_parser("preview", parents=[common], help="fast low-resolution 8-bit preview (PNG)")

@@ -48,6 +48,7 @@ RunOptions run_options_for(const ScanJob& j) {
     r.meter_balance = j.meter_balance;
     r.color = j.color;
     r.depth = j.depth;
+    r.exposure_ev = j.exposure_ev;
     return r;
 }
 
@@ -168,6 +169,7 @@ JobResult strip_job(Coolscan& cs, const ScanJob& j, const Progress& progress) {
                                  i.adapter_desc() + ". Scan a single picture instead.");
     if (j.ae || j.aewb)
         throw std::invalid_argument("the scanner's auto-exposure isn't available for strips; drop it or name a window");
+    check_exposure_ev(j.exposure_ev);
     std::string base = path_stem(j.out), ext = extension_of(j.out);
     ScanSettings s = settings_for(j);
     s.depth = j.depth == 8 ? 8 : i.maxbits;
@@ -241,6 +243,7 @@ JobResult strip_job(Coolscan& cs, const ScanJob& j, const Progress& progress) {
         } else {
             exp = s.exposure_rgb;
         }
+        exp = adjust_exposure(exp, j.exposure_ev);  // the survey keeps its own metering
         logf(Level::Info, "Picture %d: %zu part(s), focus %d, exposure R,G,B = %.0f, %.0f, %.0f", pic.number,
              parts.size(), focus, exp[0], exp[1], exp[2]);
         std::vector<std::pair<Part, Image>> pieces;

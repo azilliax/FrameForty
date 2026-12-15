@@ -20,6 +20,7 @@ Scan settings
 - Rotate: the scanner reads across the film, so landscape pictures come out on their side. Rotate turns the saved files.
 - Remove dust and scratches: on slides and colour negatives, uses the scanner's infrared channel. Black-and-white film blocks infrared, so there dust and scratches are found in the picture itself.
 - Colour correction: sets black and white points and balances the colours (fade correction for old slides). Negatives are always converted to positives.
+- Exposure: Auto measures each picture first, so its brightest parts come out just short of clipping. Choose brighter or darker (in half stops, up to 2 either way) to adjust that exposure, for example to see more into dark parts of a dense slide; brighter can clip the highlights (the log reports clipped highlights after each scan). It applies to Preview as well, so you can check it first. Each time FrameForty starts it's back on Auto.
 - Name: the files' name. Left empty, it's scan_ followed by the date and time.
 
 Files

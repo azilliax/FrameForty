@@ -46,6 +46,7 @@ namespace FrameForty
             public int preview, dpi, film, rotate, infrared, autofocus, color, dust, proof, frame, strip_preview;
             public IntPtr pictures;
             public int keep_raw;
+            public double exposure_ev;   // 4 bytes of padding before it, as in C
             public IntPtr out_path;
         }
 
@@ -190,6 +191,7 @@ namespace FrameForty
             public int Rotate;
             public bool Infrared, Color, Dust, KeepRaw;
             public bool StripPreview = true;
+            public double ExposureEv;  // stops on top of the metered exposure
             public string OutPath;
         }
 
@@ -206,7 +208,7 @@ namespace FrameForty
                     preview = o.Preview ? 1 : 0, dpi = o.Dpi, film = o.Film, rotate = o.Rotate,
                     infrared = o.Infrared ? 1 : 0, autofocus = -1, color = o.Color ? 1 : 0, dust = o.Dust ? 1 : 0,
                     proof = 0, frame = 0, strip_preview = o.StripPreview ? 1 : 0, pictures = IntPtr.Zero,
-                    keep_raw = o.KeepRaw ? 1 : 0, out_path = outPath,
+                    keep_raw = o.KeepRaw ? 1 : 0, exposure_ev = o.ExposureEv, out_path = outPath,
                 };
                 int rc = cs_scan(ref c, ref r, fn, IntPtr.Zero, buf);
                 result = ReadResult(buf);
