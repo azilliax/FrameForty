@@ -6,7 +6,8 @@ rem
 rem   native\windows\build.cmd          build into native\build\windows (engine, CLI, tests, app)
 rem   native\windows\build.cmd test     build, then run the engine tests
 rem   native\windows\build.cmd installer   build, then the MSI (FrameForty-VERSION.msi)
-rem   (both: build.cmd test installer)
+rem   native\windows\build.cmd release     everything: build, the engine tests, then the MSI
+rem   (release is the same as build.cmd test installer; on macOS: make -C native release)
 rem
 rem The app (native\windows\app, WPF) also needs the workload ".NET desktop build tools".
 rem
@@ -84,6 +85,7 @@ set "INSTALLER="
 for %%a in (%*) do (
   if /i "%%~a"=="test" set "RUNTESTS=1"
   if /i "%%~a"=="installer" set "INSTALLER=1"
+  if /i "%%~a"=="release" set "RUNTESTS=1" & set "INSTALLER=1"
 )
 
 if defined RUNTESTS (

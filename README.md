@@ -67,6 +67,7 @@ You need only Apple's Command Line Tools (no Xcode, Homebrew or other downloads)
 make -C native          # native/build/FrameForty.app and the coolscan-native command
 make -C native test     # engine tests
 make -C native dist     # the app in a disk image: native/build/dist/FrameForty-VERSION.dmg
+make -C native release  # everything: app, CLI, engine tests, then the disk image
 ```
 
 The app is signed ad hoc, for running on the Mac that built it; elsewhere it needs **Open Anyway** once, as above. The version comes from `native/app/Info.plist`. `make -C native dist ARCHS="arm64 x86_64"` builds a universal app, but the Intel half hasn't been tried.
@@ -79,6 +80,7 @@ You need Microsoft's free **Visual Studio Build Tools 2022** (visualstudio.micro
 native\windows\build.cmd             :: engine DLL, coolscan-native.exe, engine tests and the app
 native\windows\build.cmd test        :: the same, then run the engine tests
 native\windows\build.cmd installer   :: the same, then the MSI
+native\windows\build.cmd release     :: everything: build, engine tests, then the MSI
 ```
 
 The app ends up in `native\build\windows\FrameForty\` (FrameForty.exe and frameforty-engine.dll) and the installer in `native\build\windows\installer\FrameForty-VERSION.msi`. The C++ runtime is linked in, so nothing else needs installing on the user's PC. The MSI is made with WiX 5, which the build fetches by itself. The version comes from `native/windows/app/AssemblyInfo.cs` (keep it the same as the Mac's).

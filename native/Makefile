@@ -3,6 +3,8 @@
 #   make          engine + coolscan-native
 #   make test     build and run the engine tests
 #   make dist     the app in a disk image: build/dist/ (Apple Silicon; ARCHS="arm64 x86_64" adds Intel)
+#   make release  everything: engine, CLI and app, the engine tests, then the disk image
+#                 (stops at the first failure; on Windows: windows\build.cmd release)
 #   make clean
 
 CXX      ?= clang++
@@ -94,4 +96,15 @@ dist: $(ARCHS:%=$(DIST)/%/FrameForty) app/Info.plist $(wildcard app/Resources/*)
 
 .SECONDARY: $(ARCHS:%=$(DIST)/%/libcoolscan.a)  # keep them between runs
 
-.PHONY: all app test clean icon dist
+# A complete build, in order: a failing step stops it before the disk image is made.
+release:
+	$(MAKE) all
+	$(MAKE) test
+	$(MAKE) dist
+	@echo ""
+	@echo "Release $(VERSION) built:"
+	@echo "  app:         $(APP)"
+	@echo "  CLI:         $(BUILD)/coolscan-native"
+	@echo "  disk image:  $(DMG)"
+
+.PHONY: all app test clean icon dist release
