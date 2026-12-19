@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: GPL-2.0-only
 #include "jobs.hpp"
 
+#include <cmath>
+#include <stdexcept>
+
 #include "awake.hpp"
 #include "fileio.hpp"
 #include "process.hpp"
