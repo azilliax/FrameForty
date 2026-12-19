@@ -8,9 +8,10 @@
 //   COOLSCAN_SNAPSHOT_SIMULATE 1: the simulated scanner; "strip": with the SA-21 strip
 //   COOLSCAN_SNAPSHOT_FOLDER   scans go here instead of the saved folder
 //   COOLSCAN_SNAPSHOT_EXPOSURE the Exposure setting in half stops (-4 ... 4; 0 = Auto)
-//   COOLSCAN_SNAPSHOT_RUN      preview, scan, driver-install or driver-remove: run it (after
-//                              Check) before the snapshot (the driver ones change the real
-//                              scanner's driver, through the administrator prompt)
+//   COOLSCAN_SNAPSHOT_RUN      preview, scan, batch, driver-install or driver-remove: run it
+//                              (after Check) before the snapshot (the driver ones change the
+//                              real scanner's driver, through the administrator prompt; batch
+//                              scans slides for COOLSCAN_SNAPSHOT_BATCH_SECONDS, default 20)
 // None of these change the saved settings. Alerts go to the log instead.
 using System;
 using System.IO;
@@ -37,7 +38,7 @@ namespace FrameForty
             string show = Env("_SHOW") ?? "";
             model.ShowLog = show.Contains("log");
             model.ShowThumbnails = show.Contains("recent");
-            main.Width = 1000;
+            main.Width = 1100;
             double h;
             main.Height = double.TryParse(Env("_HEIGHT"), out h) ? h : 760;
         }
@@ -65,6 +66,15 @@ namespace FrameForty
                 await Task.Delay(300);
                 await Idle(model);
                 Note(model, run + " done");
+            }
+            else if (run == "batch")
+            {
+                model.BatchCommand.Execute(null);
+                Note(model, "batch started");
+                int seconds;
+                if (!int.TryParse(Env("_BATCH_SECONDS"), out seconds)) seconds = 20;
+                await Task.Delay(seconds * 1000);
+                Note(model, "batch: " + model.BatchCount + " scanned");
             }
             else if (run == "driver-install" || run == "driver-remove")
             {

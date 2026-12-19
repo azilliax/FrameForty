@@ -238,7 +238,7 @@ int main() {
     });
 
     test("C interface (as the app uses it): check, preview, scan, cancel", [](bool& ok) {
-        cs_connection c{1, 1, 1.6};
+        cs_connection c{1, 1, 1.6, 0, 0};
         cs_status st;
         CHECK(cs_check(&c, &st) == CS_OK);
         CHECK(std::string(st.adapter_name) == "Mount" && st.film_loaded == 1 && st.max_dpi == 2900);
@@ -282,9 +282,40 @@ int main() {
             std::remove((path_stem(out) + suffix).c_str());
     });
 
+    test("batch scanning: media checks, the slide feed and slides only", [](bool& ok) {
+        cs_connection c{1, 1, 1.6, 0, 1};  // simulated, slides come and go
+        cs_media m;
+        CHECK(cs_media_check(&c, &m) == CS_OK && std::string(m.adapter_name) == "Mount" && m.film_loaded == 1);
+        std::string out = tmp("batch.tif");
+        cs_scan_request r{};
+        r.dpi = 290;
+        r.film = -1;
+        r.autofocus = 0;
+        r.slides_only = 1;
+        r.out_path = out.c_str();
+        cs_scan_result res;
+        CHECK(cs_scan(&c, &r, nullptr, nullptr, &res) == CS_OK);
+        std::string seen;  // the slide stays for 2 checks, is out for 3, then the next one is in
+        for (int i = 0; i < 6; i++) {
+            CHECK(cs_media_check(&c, &m) == CS_OK);
+            seen += m.film_loaded ? "1" : "0";
+        }
+        CHECK(seen == "110001");
+        CHECK(cs_scan(&c, &r, nullptr, nullptr, &res) == CS_OK);  // the next slide
+        std::remove(out.c_str());
+        // never with the strip adapter, and the media check says which adapter it is
+        cs_connection strip{1, 1, 1.6, 1, 0};
+        CHECK(cs_media_check(&strip, &m) == CS_OK && std::string(m.adapter_name) == "6Strip");
+        CHECK(cs_scan(&strip, &r, nullptr, nullptr, &res) == CS_ERROR);
+        CHECK(std::string(res.error).find("MA-20") != std::string::npos);
+        // no film: not an error, just none loaded
+        cs_connection plain{1, 1, 1.6, 0, 0};
+        CHECK(cs_media_check(&plain, &m) == CS_OK && m.film_loaded == 1);
+    });
+
 
     test("finished picture only (the app's default): one file, which process refuses", [](bool& ok) {
-        cs_connection c{1, 1, 1.6, 0};
+        cs_connection c{1, 1, 1.6, 0, 0};
         std::string out = tmp("finished.tif");
         cs_scan_request r{};
         r.dpi = 725;
@@ -313,7 +344,7 @@ int main() {
     test("strip (SA-21): survey, plan and joined pictures match the simulated film", [](bool& ok) {
         using namespace cs;
         StripModel m;  // 4 pictures of 4060 units, each but the first straddling two windows
-        cs_connection c{1, 6, 1.6, 1};
+        cs_connection c{1, 6, 1.6, 1, 0};
         cs_status st;
         CHECK(cs_check(&c, &st) == CS_OK && std::string(st.adapter_name) == "6Strip" && st.is_strip_adapter);
         // Preview: the survey of the whole strip

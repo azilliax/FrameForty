@@ -11,7 +11,9 @@ struct FrameFortyApp: App {
         WindowGroup("FrameForty") {
             ContentView()
                 .environmentObject(model)
-                .frame(minWidth: 900, minHeight: 630)  // the sidebar's settings fit without scrolling
+                // the sidebar's settings fit without scrolling, and the status bar fits on one line
+                // in a batch with a 10-digit count (1090 pt measured: COOLSCAN_MEASURE_STATUS)
+                .frame(minWidth: 1100, minHeight: 630)
         }
         .commands {
             CommandGroup(replacing: .newItem) {}
@@ -28,17 +30,19 @@ struct FrameFortyApp: App {
                 Button("Check") { model.check() }.keyboardShortcut("k").disabled(model.busy)
                 Button("Preview") { model.preview() }.keyboardShortcut("p").disabled(model.busy)
                 Button("Scan") { model.scan() }.keyboardShortcut("s").disabled(model.busy)
+                Toggle("Batch Scan Slides", isOn: Binding(get: { model.batch }, set: { model.setBatch($0) }))
+                    .keyboardShortcut("b").disabled(!model.batch && (model.busy || !model.batchAvailable))
                 Divider()
                 Button("Process a Saved Scan…") { model.processFile() }.keyboardShortcut("o").disabled(model.busy)
-                Toggle("Also Keep Raw Scans", isOn: $model.keepRaw)
+                Toggle("Also Keep Raw Scans", isOn: $model.keepRaw).disabled(model.batch)
                 Divider()
                 Button("Load Film") { model.load() }.disabled(model.busy)
                 Button("Eject Film") { model.eject() }.keyboardShortcut("e").disabled(model.busy)
                 Divider()
                 Button("Cancel") { model.cancel() }.keyboardShortcut(".").disabled(!model.busy)
                 Divider()
-                Toggle("Use Simulated Scanner", isOn: $model.simulate)
-                Toggle("Simulated Strip Adapter (SA-21)", isOn: $model.simulateStrip).disabled(!model.simulate)
+                Toggle("Use Simulated Scanner", isOn: $model.simulate).disabled(model.batch)
+                Toggle("Simulated Strip Adapter (SA-21)", isOn: $model.simulateStrip).disabled(!model.simulate || model.batch)
             }
         }
 
@@ -128,7 +132,7 @@ struct ContentView: View {
         }
         .onAppear {
             model.checkOnLaunch()
-            Snapshot.scheduleIfRequested()
+            Snapshot.scheduleIfRequested(model)
         }
         .alert(model.errorTitle, isPresented: Binding(get: { model.lastError != nil },
                                                             set: { if !$0 { model.lastError = nil } })) {
@@ -203,6 +207,7 @@ struct Sidebar: View {
                 .help("Auto meters each picture so its highlights don't clip. Brighter or darker adjusts that exposure; brighter can clip highlights.")
                 TextField("Name", text: $model.name, prompt: Text("automatic"))
             }
+            .disabled(model.batch)  // a batch scans every slide with the settings it started with
             Section {
                 Text((model.folder.path as NSString).abbreviatingWithTildeInPath)
                     .font(.callout)
@@ -300,15 +305,22 @@ struct StatusBar: View {
 
     var body: some View {
         HStack(spacing: 10) {
+            if model.batch {
+                Label("Batch · \(model.batchCount) scanned", systemImage: "square.stack.3d.up")
+                    .foregroundStyle(Color.accentColor)
+                    .monospacedDigit()
+                    .lineLimit(1)
+                    .fixedSize()
+            }
             if model.busy {
                 if model.fraction >= 0 {
                     ProgressView(value: model.fraction).frame(width: 160)
-                    Text("\(model.stage) \(Int(model.fraction * 100))%").monospacedDigit()
+                    Text("\(model.stage) \(Int(model.fraction * 100))%").monospacedDigit().lineLimit(1).fixedSize()
                 } else {
                     ProgressView().controlSize(.small)
-                    Text(model.stage)
+                    Text(model.stage).lineLimit(1).fixedSize()
                 }
-                Button("Cancel") { model.cancel() }
+                Button(model.batch ? "Stop Batch" : "Cancel") { model.cancel() }.fixedSize()
             } else {
                 Text("Ready").foregroundStyle(.secondary)
             }
@@ -355,8 +367,11 @@ struct LogView: View {
 /// screen-recording permission. COOLSCAN_SNAPSHOT_APPEARANCE = dark / light;
 /// COOLSCAN_SNAPSHOT_WINDOW = help or about (default: the main window).
 enum Snapshot {
-    static func scheduleIfRequested() {
+    /// COOLSCAN_SNAPSHOT_BATCH=1 also turns on batch scanning after the launch check, and
+    /// COOLSCAN_SNAPSHOT_DELAY sets the seconds before the picture (default 5).
+    @MainActor static func scheduleIfRequested(_ model: ScannerModel) {
         let env = ProcessInfo.processInfo.environment
+        if env["COOLSCAN_MEASURE_STATUS"] != nil { return measureStatusBar(model) }
         guard let path = env["COOLSCAN_SNAPSHOT"] else { return }
         if let a = env["COOLSCAN_SNAPSHOT_APPEARANCE"] {
             NSApp.appearance = NSAppearance(named: a == "dark" ? .darkAqua : .aqua)
@@ -365,7 +380,7 @@ enum Snapshot {
         DispatchQueue.main.asyncAfter(deadline: .now() + 3) {
             if let main = NSApp.windows.first(where: { $0.title == "FrameForty" }) {
                 var f = main.frame
-                f.size = NSSize(width: 1000, height: 860)
+                f.size = NSSize(width: 1100, height: 860)
                 if let h = env["COOLSCAN_SNAPSHOT_HEIGHT"].flatMap(Double.init) { f.size.height = h }
                 main.setFrame(f, display: true)
             }
@@ -375,7 +390,11 @@ enum Snapshot {
                 menu.performActionForItem(at: menu.index(of: item))
             }
         }
-        DispatchQueue.main.asyncAfter(deadline: .now() + 5) {
+        if env["COOLSCAN_SNAPSHOT_BATCH"] == "1" {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 3.5) { model.startBatch() }
+        }
+        let delay = env["COOLSCAN_SNAPSHOT_DELAY"].flatMap(Double.init) ?? 5
+        DispatchQueue.main.asyncAfter(deadline: .now() + delay) {
             let window = NSApp.windows.first { w in
                 guard w.isVisible else { return false }
                 switch want {
@@ -390,6 +409,36 @@ enum Snapshot {
                 try? rep.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: path))
             }
             NSApp.terminate(nil)
+        }
+    }
+
+    /// COOLSCAN_MEASURE_STATUS=1: print the width the status bar needs on one line in the
+    /// widest states of a batch (a 10-digit count), then quit.
+    @MainActor static func measureStatusBar(_ model: ScannerModel) {
+        DispatchQueue.main.asyncAfter(deadline: .now() + 3) {
+            let cases: [(String, Double)] = [("Scanning", 1.0), ("Removing dust and scratches", -1),
+                                             ("Checking the scanner", -1), ("Waiting for a slide", -1)]
+            for (stage, fraction) in cases {
+                model.showBatchStatusForMeasuring(count: 9_999_999_999, stage: stage, fraction: fraction)
+                let view = NSHostingView(rootView: StatusBar().environmentObject(model).fixedSize())
+                print(String(format: "status bar %@ %@: %.1f pt", stage, fraction >= 0 ? "100%" : "", view.fittingSize.width))
+            }
+            fflush(stdout)
+            // With COOLSCAN_SNAPSHOT too: the widest state, in a window at its minimum width.
+            guard let path = ProcessInfo.processInfo.environment["COOLSCAN_SNAPSHOT"],
+                  let main = NSApp.windows.first(where: { $0.title == "FrameForty" }) else { exit(0) }
+            model.showBatchStatusForMeasuring(count: 9_999_999_999, stage: "Scanning", fraction: 1.0)
+            main.setContentSize(NSSize(width: 100, height: 700))  // clamped to the minimum
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1) {
+                print(String(format: "window content width: %.0f pt", main.contentView?.bounds.width ?? 0))
+                if let view = main.contentView?.superview ?? main.contentView,
+                   let rep = view.bitmapImageRepForCachingDisplay(in: view.bounds) {
+                    view.cacheDisplay(in: view.bounds, to: rep)
+                    try? rep.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: path))
+                }
+                fflush(stdout)
+                exit(0)
+            }
         }
     }
 }

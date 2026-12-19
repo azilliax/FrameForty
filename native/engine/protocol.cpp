@@ -236,22 +236,27 @@ DeviceInfo& Coolscan::full_inquiry() {
     return i;
 }
 
-std::string Coolscan::read_adapter() {
+std::string Coolscan::query_adapter() {
     // Page layout on a real LS-40 (2026-12-11): 06 01 00 <n> <len> <name> 00.
-    Bytes r;
-    try {
-        r = page_inquiry(0x01);
-    } catch (const CoolscanError& e) {
-        logf(Level::Info, "adapter: page 0x01 unreadable (%s)", e.what());
-        info.adapter.clear();
-        return "";
-    }
+    Bytes r = page_inquiry(0x01);
     std::string name;
     if (r.size() > 5) {
         size_t len = std::min<size_t>(r[4], r.size() - 5);
         name.assign(reinterpret_cast<const char*>(&r[5]), len);
         name = name.substr(0, name.find('\0'));
         name = trim(reinterpret_cast<const uint8_t*>(name.data()), name.size());
+    }
+    return name;
+}
+
+std::string Coolscan::read_adapter() {
+    std::string name;
+    try {
+        name = query_adapter();
+    } catch (const CoolscanError& e) {
+        logf(Level::Info, "adapter: page 0x01 unreadable (%s)", e.what());
+        info.adapter.clear();
+        return "";
     }
     info.adapter = name;
     logf(Level::Info, "Adapter: %s ('%s')", info.adapter_desc().c_str(), name.c_str());

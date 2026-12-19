@@ -115,7 +115,7 @@ const char* DRIVER_HELP =
 
 class WinUsbTransport : public Transport {
 public:
-    WinUsbTransport(const std::wstring& path, uint16_t pid, int timeout_ms, bool trace) : trace_(trace) {
+    WinUsbTransport(const std::wstring& path, int timeout_ms, bool trace) : trace_(trace) {
         file_ = CreateFileW(path.c_str(), GENERIC_READ | GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr,
                             OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL | FILE_FLAG_OVERLAPPED, nullptr);
         if (file_ == INVALID_HANDLE_VALUE) {
@@ -151,7 +151,6 @@ public:
         ULONG t = ULONG(timeout_ms);
         WinUsb_SetPipePolicy(usb_, in_, PIPE_TRANSFER_TIMEOUT, sizeof t, &t);
         WinUsb_SetPipePolicy(usb_, out_, PIPE_TRANSFER_TIMEOUT, sizeof t, &t);
-        logf(Level::Info, "Using %s", product_name(pid));
         logf(Level::Debug, "Pipes: OUT 0x%02x, IN 0x%02x (max packet %d)", out_, in_, mps_);
     }
 
@@ -224,7 +223,7 @@ std::vector<UsbDevice> find_devices() {
     return out;
 }
 
-std::unique_ptr<Transport> open_usb(int timeout_ms, bool trace) {
+std::unique_ptr<Transport> open_usb(int timeout_ms, bool trace, bool quiet) {
     auto found = coolscans();
     if (found.empty())
         throw DeviceNotFound("No Nikon Coolscan found on USB (looking for 04b0:4000/4001/4002). "
@@ -239,7 +238,9 @@ std::unique_ptr<Transport> open_usb(int timeout_ms, bool trace) {
         throw TransportError(strf("Found the %s with WinUSB, but Windows offers no way to open it%s. Unplug the "
                                   "scanner, plug it back in and try again.",
                                   product_name(f.pid), f.problem ? " (Device Manager reports a problem)" : ""));
-    return std::make_unique<WinUsbTransport>(path, f.pid, timeout_ms, trace);
+    auto t = std::make_unique<WinUsbTransport>(path, timeout_ms, trace);
+    if (!quiet) logf(Level::Info, "Using %s", product_name(f.pid));
+    return t;
 }
 
 }  // namespace cs

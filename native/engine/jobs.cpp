@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: GPL-2.0-only
 #include "jobs.hpp"
 
+#include <cmath>
+#include <stdexcept>
+
 #include "awake.hpp"
 #include "fileio.hpp"
 #include "process.hpp"
@@ -304,6 +307,12 @@ JobResult run_scan(const OpenOptions& o, const ScanJob& j, const Progress& progr
     DeviceInfo info;
     {
         auto cs = open_scanner(o);
+        if (!j.require_adapter.empty() && cs->info.adapter != j.require_adapter) {
+            const char* want = adapter_description(j.require_adapter);
+            throw std::runtime_error(strf("this scan needs the %s, but the scanner has %s",
+                                          want ? want : j.require_adapter.c_str(),
+                                          cs->info.adapter.empty() ? "no adapter" : ("the " + cs->info.adapter_desc()).c_str()));
+        }
         // With the SA-21 a single window cuts pictures in two (they straddle windows on the
         // real scanner), so a scan scans whole pictures unless a window was named.
         if (cs->info.is_strip_adapter() && !j.frame && j.frame_shift_mm == 0.0) {
@@ -321,6 +330,20 @@ JobResult run_scan(const OpenOptions& o, const ScanJob& j, const Progress& progr
     JobResult r;
     save_scan(img, g, info, j, j.out, r, progress);
     return r;
+}
+
+MediaState check_media(const OpenOptions& o) {
+    OpenOptions q = o;
+    q.quiet = true;
+    auto cs = connect_scanner(q);
+    MediaState m;
+    m.film = cs->film_present();
+    try {
+        m.adapter = cs->query_adapter();
+    } catch (const CoolscanError& e) {
+        logf(Level::Debug, "adapter: page 0x01 unreadable (%s)", e.what());
+    }
+    return m;
 }
 
 }  // namespace cs

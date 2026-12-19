@@ -100,6 +100,7 @@ public:
     Bytes page_inquiry(int page);
     DeviceInfo& full_inquiry();
     std::string read_adapter();
+    std::string query_adapter();  // the adapter's firmware name, without logging (throws CoolscanError)
     void mode_select();
     void reserve_unit();
     void release_unit();

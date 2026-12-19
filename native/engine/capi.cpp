@@ -1,8 +1,11 @@
 // SPDX-License-Identifier: GPL-2.0-only
 #include "capi.h"
 
+#include <atomic>
 #include <cstdlib>
 #include <cstring>
+#include <memory>
+#include <mutex>
 
 #include "awake.hpp"
 #ifdef _WIN32
@@ -21,6 +24,15 @@ void copy(char* dst, int len, const std::string& s) {
     dst[len - 1] = '\0';
 }
 
+// The simulated slide feed (cs_connection.sim_slide_feed): media checks since the last scan,
+// -1 before the first. The slide stays in for 2 checks, is out for 3, then the next is in.
+std::atomic<int> feed_checks{-1};
+
+bool feed_film() {
+    int n = feed_checks.load();
+    return n < 0 || n <= 2 || n > 5;
+}
+
 OpenOptions opts(const cs_connection* c) {
     OpenOptions o;
     if (c && c->simulate) {
@@ -31,6 +43,7 @@ OpenOptions opts(const cs_connection* c) {
             o.sim.n_frames = 6;
             o.sim.strip = StripModel{};
         }
+        if (c->sim_slide_feed) o.sim.film = feed_film();
     }
     return o;
 }
@@ -124,6 +137,24 @@ int cs_load(const cs_connection* c, char* error, int error_len) {
     });
 }
 
+int cs_media_check(const cs_connection* c, cs_media* out) {
+    std::memset(out, 0, sizeof *out);
+    return guarded(out->error, sizeof out->error, [&] {
+        if (c && c->simulate && c->sim_slide_feed && feed_checks.load() >= 0) feed_checks++;
+        MediaState m = check_media(opts(c));
+        copy(out->adapter_name, sizeof out->adapter_name, m.adapter);
+        out->film_loaded = m.film;
+    });
+}
+
+void cs_keep_awake(int on) {
+    static std::mutex m;
+    static std::unique_ptr<KeepAwake> awake;
+    std::lock_guard<std::mutex> lock(m);
+    if (on && !awake) awake = std::make_unique<KeepAwake>("batch scanning");
+    if (!on) awake.reset();
+}
+
 int cs_scan(const cs_connection* c, const cs_scan_request* r, cs_progress_fn progress, void* ctx, cs_scan_result* out) {
     std::memset(out, 0, sizeof *out);
     return guarded(out->error, sizeof out->error, [&] {
@@ -153,6 +184,7 @@ int cs_scan(const cs_connection* c, const cs_scan_request* r, cs_progress_fn pro
                 p = e;
             }
         j.out = r->out_path ? r->out_path : "";
+        if (r->slides_only) j.require_adapter = "Mount";
         Progress p;
         if (progress) p = [progress, ctx](const std::string& stage, double f) { return progress(ctx, stage.c_str(), f) != 0; };
         JobResult res = j.preview ? run_preview(opts(c), j, p) : run_scan(opts(c), j, p);
@@ -163,6 +195,7 @@ int cs_scan(const cs_connection* c, const cs_scan_request* r, cs_progress_fn pro
         out->width = res.width;
         out->height = res.height;
         copy(out->film, sizeof out->film, res.film);
+        if (c && c->simulate && c->sim_slide_feed && !j.preview) feed_checks = 0;
     });
 }
 

@@ -41,6 +41,7 @@ std::vector<UsbDevice> find_devices();
 
 // Opens the first Coolscan found and claims its interface. Native per OS: IOKit on
 // macOS (usb_macos.cpp), WinUSB on Windows. No libusb.
-std::unique_ptr<Transport> open_usb(int timeout_ms = 30000, bool trace = false);
+// `quiet`: don't log which scanner is used (status polls).
+std::unique_ptr<Transport> open_usb(int timeout_ms = 30000, bool trace = false, bool quiet = false);
 
 }  // namespace cs

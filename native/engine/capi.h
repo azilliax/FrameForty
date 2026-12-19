@@ -35,6 +35,9 @@ typedef struct {
     int sim_frames;      /* simulator: frames (> 1 = strip adapter) */
     double sim_brightness;
     int sim_strip;       /* simulator: a strip of 4 negatives in an SA-21 (sets 6 frames) */
+    int sim_slide_feed;  /* simulator: slides come and go, for batch scanning: after each scan the
+                            slide stays for 2 cs_media_check calls, the scanner is empty for 3,
+                            then the next slide is in */
 } cs_connection;
 
 typedef struct {
@@ -55,6 +58,20 @@ CS_API int cs_check(const cs_connection* c, cs_status* out);
 CS_API int cs_eject(const cs_connection* c, char* error, int error_len);
 CS_API int cs_load(const cs_connection* c, char* error, int error_len);
 
+/* What's in the scanner, asked quickly: no reservation, nothing logged unless verbose.
+ * For batch scanning, which calls it every second or so to see a slide put in. */
+typedef struct {
+    char adapter_name[32];  /* firmware name: "Mount" (MA-20 slides), "6Strip" (SA-21); "" unknown */
+    int film_loaded;
+    char error[512];
+} cs_media;
+
+CS_API int cs_media_check(const cs_connection* c, cs_media* out);
+
+/* 1: keep the computer from idle-sleeping (e.g. for a whole batch of slides, between
+ * scans too); 0: let it sleep again. */
+CS_API void cs_keep_awake(int on);
+
 typedef struct {
     int preview;          /* 1: quick 8-bit preview written as PNG */
     int dpi;              /* 0: default (preview: max/10, scan: max) */
@@ -73,6 +90,7 @@ typedef struct {
     double exposure_ev;   /* exposure adjustment in stops on top of the metered exposure (0 = as metered;
                              -3 ... +3); not used by a strip's survey */
     const char* out_path; /* .png for previews, .tif for scans */
+    int slides_only;      /* scans: 1 = refuse unless the MA-20 slide mount adapter is in (batch scanning) */
 } cs_scan_request;
 
 typedef struct {

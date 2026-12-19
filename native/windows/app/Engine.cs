@@ -27,6 +27,7 @@ namespace FrameForty
             public int simulate, sim_frames;
             public double sim_brightness;
             public int sim_strip;
+            public int sim_slide_feed;   // simulator: slides come and go (batch scanning)
         }
 
         [StructLayout(LayoutKind.Sequential)]
@@ -48,6 +49,15 @@ namespace FrameForty
             public int keep_raw;
             public double exposure_ev;   // 4 bytes of padding before it, as in C
             public IntPtr out_path;
+            public int slides_only;
+        }
+
+        [StructLayout(LayoutKind.Sequential)]
+        struct NativeMedia
+        {
+            [MarshalAs(UnmanagedType.ByValArray, SizeConst = 32)] public byte[] adapter_name;
+            public int film_loaded;
+            [MarshalAs(UnmanagedType.ByValArray, SizeConst = 512)] public byte[] error;
         }
 
         [StructLayout(LayoutKind.Sequential)]
@@ -77,6 +87,10 @@ namespace FrameForty
         static extern int cs_eject(ref Connection c, byte[] error, int errorLen);
         [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
         static extern int cs_load(ref Connection c, byte[] error, int errorLen);
+        [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
+        static extern int cs_media_check(ref Connection c, IntPtr media);
+        [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
+        static extern void cs_keep_awake(int on);
         [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
         static extern int cs_scan(ref Connection c, ref ScanRequest r, ProgressFn progress, IntPtr ctx, IntPtr result);
         [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
@@ -167,6 +181,26 @@ namespace FrameForty
             finally { Marshal.FreeHGlobal(buf); }
         }
 
+        /// What's in the scanner, asked quickly (for batch scanning): the adapter's firmware
+        /// name ("Mount" = MA-20 slides, "6Strip" = SA-21, "" unknown) and whether film is in.
+        public static int MediaCheck(Connection c, out string adapterName, out bool filmLoaded, out string error)
+        {
+            IntPtr buf = AllocZeroed(Marshal.SizeOf(typeof(NativeMedia)));
+            try
+            {
+                int rc = cs_media_check(ref c, buf);
+                var m = (NativeMedia)Marshal.PtrToStructure(buf, typeof(NativeMedia));
+                adapterName = FromUtf8(m.adapter_name);
+                filmLoaded = m.film_loaded != 0;
+                error = FromUtf8(m.error);
+                return rc;
+            }
+            finally { Marshal.FreeHGlobal(buf); }
+        }
+
+        /// Keeps the PC from idle-sleeping (a whole batch of slides, between scans too).
+        public static void KeepAwake(bool on) { cs_keep_awake(on ? 1 : 0); }
+
         public static int Eject(Connection c, out string error)
         {
             var err = new byte[512];
@@ -190,6 +224,7 @@ namespace FrameForty
             public int Film = -1;    // -1 detect, 0 slide, 1 negative
             public int Rotate;
             public bool Infrared, Color, Dust, KeepRaw;
+            public bool SlidesOnly;  // refuse unless the MA-20 slide mount adapter is in (batch scanning)
             public bool StripPreview = true;
             public double ExposureEv;  // stops on top of the metered exposure
             public string OutPath;
@@ -209,6 +244,7 @@ namespace FrameForty
                     infrared = o.Infrared ? 1 : 0, autofocus = -1, color = o.Color ? 1 : 0, dust = o.Dust ? 1 : 0,
                     proof = 0, frame = 0, strip_preview = o.StripPreview ? 1 : 0, pictures = IntPtr.Zero,
                     keep_raw = o.KeepRaw ? 1 : 0, exposure_ev = o.ExposureEv, out_path = outPath,
+                    slides_only = o.SlidesOnly ? 1 : 0,
                 };
                 int rc = cs_scan(ref c, ref r, fn, IntPtr.Zero, buf);
                 result = ReadResult(buf);

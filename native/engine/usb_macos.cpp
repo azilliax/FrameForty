@@ -67,7 +67,7 @@ T** query(io_service_t s, CFUUIDRef client_type, CFUUIDRef iid, const char* what
 
 class MacUsbTransport : public Transport {
 public:
-    MacUsbTransport(io_service_t service, uint16_t pid, int timeout_ms, bool trace)
+    MacUsbTransport(io_service_t service, int timeout_ms, bool trace)
         : timeout_(UInt32(timeout_ms)), trace_(trace) {
         dev_ = query<DevIf>(service, kIOUSBDeviceUserClientTypeID, DEV_IID, "USB device");
         // Like sanei_usb: make sure a configuration is active. Opening the device can fail
@@ -109,7 +109,6 @@ public:
             if (dir == kUSBIn && !in_) { in_ = ref; mps_ = mps; }
         }
         if (!out_ || !in_) throw TransportError("Scanner has no bulk IN/OUT endpoints; unexpected device.");
-        logf(Level::Info, "Using %s", product_name(pid));
         logf(Level::Debug, "Pipes: OUT %d, IN %d (max packet %d)", out_, in_, mps_);
     }
 
@@ -180,18 +179,19 @@ std::vector<UsbDevice> find_devices() {
     return out;
 }
 
-std::unique_ptr<Transport> open_usb(int timeout_ms, bool trace) {
+std::unique_ptr<Transport> open_usb(int timeout_ms, bool trace, bool quiet) {
     auto svcs = coolscan_services();
     if (svcs.empty())
         throw DeviceNotFound("No Nikon Coolscan found on USB (looking for 04b0:4000/4001/4002). "
                              "Check the cable and power. After power-on the scanner can take a while to appear.");
     std::unique_ptr<Transport> t;
     try {
-        t = std::make_unique<MacUsbTransport>(svcs[0].first, svcs[0].second, timeout_ms, trace);
+        t = std::make_unique<MacUsbTransport>(svcs[0].first, timeout_ms, trace);
     } catch (...) {
         for (auto& s : svcs) IOObjectRelease(s.first);
         throw;
     }
+    if (!quiet) logf(Level::Info, "Using %s", product_name(svcs[0].second));
     for (auto& s : svcs) IOObjectRelease(s.first);
     return t;
 }
