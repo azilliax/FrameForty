@@ -13,6 +13,7 @@
         <KeyBinding Gesture="Ctrl+K" Command="{Binding CheckCommand}" />
         <KeyBinding Gesture="Ctrl+P" Command="{Binding PreviewCommand}" />
         <KeyBinding Gesture="Ctrl+S" Command="{Binding ScanCommand}" />
+        <KeyBinding Gesture="Ctrl+B" Command="{Binding BatchCommand}" />
         <KeyBinding Gesture="Ctrl+E" Command="{Binding EjectCommand}" />
         <KeyBinding Gesture="Escape" Command="{Binding CancelCommand}" />
     </Window.InputBindings>
@@ -52,8 +53,11 @@
                 <MenuItem Header="_Check" InputGestureText="Ctrl+K" Command="{Binding CheckCommand}" />
                 <MenuItem Header="_Preview" InputGestureText="Ctrl+P" Command="{Binding PreviewCommand}" />
                 <MenuItem Header="_Scan" InputGestureText="Ctrl+S" Command="{Binding ScanCommand}" />
+                <MenuItem Header="_Batch Scan Slides" InputGestureText="Ctrl+B" Command="{Binding BatchCommand}"
+                          IsChecked="{Binding Batch, Mode=OneWay}" />
                 <Separator />
-                <MenuItem Header="Also _Keep Raw Scans" IsCheckable="True" IsChecked="{Binding KeepRaw}" />
+                <MenuItem Header="Also _Keep Raw Scans" IsCheckable="True" IsChecked="{Binding KeepRaw}"
+                          IsEnabled="{Binding NotBatch}" />
                 <Separator />
                 <MenuItem Header="_Load Film" Command="{Binding LoadCommand}" />
                 <MenuItem Header="_Eject Film" InputGestureText="Ctrl+E" Command="{Binding EjectCommand}" />
@@ -63,9 +67,10 @@
                 <MenuItem Header="_Install Scanner Driver…" Click="InstallDriver_Click" IsEnabled="{Binding NotBusy}" />
                 <MenuItem Header="_Remove Scanner Driver…" Click="RemoveDriver_Click" IsEnabled="{Binding NotBusy}" />
                 <Separator />
-                <MenuItem Header="Use Si_mulated Scanner" IsCheckable="True" IsChecked="{Binding Simulate}" />
+                <MenuItem Header="Use Si_mulated Scanner" IsCheckable="True" IsChecked="{Binding Simulate}"
+                          IsEnabled="{Binding NotBatch}" />
                 <MenuItem Header="Simulated Strip _Adapter (SA-21)" IsCheckable="True" IsChecked="{Binding SimulateStrip}"
-                          IsEnabled="{Binding Simulate}" />
+                          IsEnabled="{Binding CanChangeSimulateStrip}" />
             </MenuItem>
             <MenuItem Header="_View">
                 <MenuItem Header="Show _Recent Scans" InputGestureText="Ctrl+Alt+R" IsCheckable="True"
@@ -117,7 +122,8 @@
                             </StackPanel>
                         </Border>
 
-                        <Border Style="{StaticResource Group}">
+                        <!-- locked while batch scanning: a batch scans every slide with the settings it started with -->
+                        <Border Style="{StaticResource Group}" IsEnabled="{Binding NotBatch}">
                             <StackPanel>
                                 <TextBlock Text="Scan" Style="{StaticResource GroupHeader}" />
                                 <UniformGrid Columns="3" Margin="0,0,0,8"
@@ -242,11 +248,14 @@
                         <ToggleButton DockPanel.Dock="Right" Content="Recent" IsChecked="{Binding ShowThumbnails}" Padding="10,1"
                                       Margin="0,0,6,0" ToolTip="Show the recent scans" />
                         <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                            <TextBlock Text="{Binding BatchText}" Margin="0,0,10,0" VerticalAlignment="Center" FontWeight="SemiBold"
+                                       Foreground="{DynamicResource {x:Static SystemColors.HotTrackBrushKey}}"
+                                       Visibility="{Binding Batch, Converter={StaticResource VisibleWhen}}" />
                             <StackPanel Orientation="Horizontal" Visibility="{Binding Busy, Converter={StaticResource VisibleWhen}}">
                                 <ProgressBar Width="160" Height="12" Maximum="100" Value="{Binding Percent, Mode=OneWay}"
                                              IsIndeterminate="{Binding Indeterminate, Mode=OneWay}" VerticalAlignment="Center" />
                                 <TextBlock Text="{Binding StageText}" Margin="10,0" VerticalAlignment="Center" />
-                                <Button Content="Cancel" Command="{Binding CancelCommand}" MinWidth="0" Padding="8,0" />
+                                <Button Content="{Binding CancelText}" Command="{Binding CancelCommand}" MinWidth="0" Padding="8,0" />
                             </StackPanel>
                             <TextBlock Text="Ready" VerticalAlignment="Center"
                                        Foreground="{DynamicResource {x:Static SystemColors.GrayTextBrushKey}}"

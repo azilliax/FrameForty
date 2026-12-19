@@ -61,6 +61,7 @@ namespace FrameForty
             LoadCommand = new Command(LoadFilm, () => !Busy);
             EjectCommand = new Command(EjectFilm, () => !Busy);
             CancelCommand = new Command(Cancel, () => Busy);
+            BatchCommand = new Command(ToggleBatch, () => batch || (!Busy && BatchAvailable));
             ShowFolderCommand = new Command(ShowInExplorer);
             RefreshFiles();
         }
@@ -122,8 +123,14 @@ namespace FrameForty
         public bool Simulate
         {
             get { return simulate; }
-            set { if (SetField(ref simulate, value)) Settings.Set("simulate", value); }
+            set
+            {
+                if (!SetField(ref simulate, value)) return;
+                Settings.Set("simulate", value);
+                Raise("CanChangeSimulateStrip");
+            }
         }
+        public bool CanChangeSimulateStrip { get { return simulate && !batch; } }
 
         bool simulateStrip;
         public bool SimulateStrip
@@ -155,6 +162,41 @@ namespace FrameForty
             }
         }
         public bool NotBusy { get { return !busy; } }
+
+        /// Batch scanning (Scanner > Batch Scan Slides): each slide put in the MA-20 is scanned
+        /// with the settings as they were when it started, which stay locked until it stops.
+        bool batch;
+        public bool Batch
+        {
+            get { return batch; }
+            private set
+            {
+                if (!SetField(ref batch, value)) return;
+                Raise("NotBatch");
+                Raise("CancelText");
+                Raise("CanChangeSimulateStrip");
+                CommandManager.InvalidateRequerySuggested();
+            }
+        }
+        public bool NotBatch { get { return !batch; } }
+        public string CancelText { get { return batch ? "Stop Batch" : "Cancel"; } }
+
+        int batchCount;
+        public int BatchCount { get { return batchCount; } private set { if (SetField(ref batchCount, value)) Raise("BatchText"); } }
+        public string BatchText { get { return "Batch · " + batchCount + " scanned"; } }
+
+        /// The adapter the last check found ("Mount" = MA-20 slides), null if none.
+        string adapterName;
+        void SetAdapter(string name)
+        {
+            adapterName = name;
+            Raise("BatchAvailable");
+            CommandManager.InvalidateRequerySuggested();
+        }
+
+        /// Batch scanning is offered only when the last check found the MA-20 slide mount
+        /// adapter (it's checked again when it starts, on every poll and in every scan).
+        public bool BatchAvailable { get { return adapterName == "Mount"; } }
 
         string stage = "";
         public string Stage { get { return stage; } private set { if (SetField(ref stage, value)) Raise("StageText"); } }
@@ -231,6 +273,7 @@ namespace FrameForty
         public ICommand LoadCommand { get; }
         public ICommand EjectCommand { get; }
         public ICommand CancelCommand { get; }
+        public ICommand BatchCommand { get; }
         public ICommand ShowFolderCommand { get; }
 
         // ------------------------------------------------------------------ engine plumbing
@@ -349,6 +392,7 @@ namespace FrameForty
                 ui.BeginInvoke(new Action(() =>
                 {
                     DriverNeeded = driver == Engine.DRIVER_NONE || driver == Engine.DRIVER_OTHER;
+                    SetAdapter(rc == Engine.OK ? st.AdapterName : null);
                     if (rc == Engine.OK) StatusText = Describe(st);
                     else if (DriverNeeded)
                     {
@@ -450,8 +494,20 @@ namespace FrameForty
                 ShowError(e.Message);
                 return;
             }
+            var o = ScanOptionsFor(preview, outPath);
+            var conn = Connection;
+            Run(preview ? "Preview" : "Scan", j =>
+            {
+                Engine.ScanResult result;
+                int rc = Engine.Scan(conn, o, Progress(j), out result);
+                Finish(rc, result);
+            });
+        }
+
+        Engine.ScanOptions ScanOptionsFor(bool preview, string outPath)
+        {
             int filmCode = film == FilmChoice.Auto ? -1 : film == FilmChoice.Negative ? 1 : 0;
-            var o = new Engine.ScanOptions
+            return new Engine.ScanOptions
             {
                 Preview = preview,
                 Dpi = preview ? 0 : dpi,
@@ -465,13 +521,153 @@ namespace FrameForty
                 StripPreview = true,
                 OutPath = outPath,
             };
+        }
+
+        // ------------------------------------------------------------------ batch scanning
+
+        /// Scanner > Batch Scan Slides: on starts watching for slides, off stops.
+        void ToggleBatch()
+        {
+            if (batch) Cancel();
+            else StartBatch();
+        }
+
+        /// Watches the scanner and scans each slide put in, with the settings as they are now,
+        /// until stopped (Cancel or the menu item). Only with the MA-20 slide mount adapter: it
+        /// checks that before starting, on every poll and in every scan (the engine refuses a
+        /// scan with any other adapter). A slide already in is scanned at once; after each scan
+        /// the slide must be taken out before the next one counts, so none is scanned twice.
+        public void StartBatch()
+        {
+            if (Busy || batch || !BatchAvailable) return;
             var conn = Connection;
-            Run(preview ? "Preview" : "Scan", j =>
+            conn.sim_slide_feed = 1;  // the simulator takes each slide out and puts the next one in
+            var o = ScanOptionsFor(false, null);
+            o.SlidesOnly = true;
+            string n = CleanName;
+            Batch = true;
+            BatchCount = 0;
+            Run("Batch Scan", j =>
             {
-                Engine.ScanResult result;
-                int rc = Engine.Scan(conn, o, Progress(j), out result);
-                Finish(rc, result);
+                try { BatchLoop(j, conn, o, n); }
+                finally
+                {
+                    ui.BeginInvoke(new Action(() =>
+                    {
+                        Append(Engine.LOG_INFO, "Batch scanning stopped: " + batchCount + " slide(s) scanned.");
+                        Batch = false;
+                    }));
+                }
             });
+        }
+
+        void BatchLoop(Job j, Engine.Connection conn, Engine.ScanOptions o, string n)
+        {
+            Action<Action> onUi = a => ui.BeginInvoke(a);
+            Action<string> say = text => onUi(() =>
+            {
+                if (j.Cancelled) return;
+                Stage = text;
+                Fraction = -1;
+            });
+            Action<double> pause = seconds =>
+            {
+                var end = DateTime.UtcNow.AddSeconds(seconds);
+                while (!j.Cancelled && DateTime.UtcNow < end) System.Threading.Thread.Sleep(100);
+            };
+
+            // The MA-20, and nothing else, before anything is scanned.
+            say("Checking the scanner");
+            Engine.Status st;
+            int rc = Engine.Check(conn, out st);
+            if (rc != Engine.OK)
+            {
+                onUi(() =>
+                {
+                    SetAdapter(null);
+                    Failed(rc, st.Error);
+                });
+                return;
+            }
+            onUi(() =>
+            {
+                SetAdapter(st.AdapterName);
+                StatusText = Describe(st);
+            });
+            if (st.AdapterName != "Mount")
+            {
+                string has = st.AdapterName.Length == 0 ? "no adapter" : "the " + st.Adapter;
+                onUi(() => ShowError("Batch scanning works only with the MA-20 slide mount adapter, and the scanner has "
+                                     + has + ". Put in the MA-20, press Check, then turn on batch scanning again.",
+                                     "Batch Scanning Needs the Slide Adapter"));
+                return;
+            }
+
+            Engine.KeepAwake(true);  // between scans too: a batch can wait a long time for the next slide
+            try
+            {
+                bool waitForEmpty = false;  // after a scan: the slide must come out before the next one
+                bool settled = true;        // a slide already in is scanned at once; one put in, after a second
+                while (!j.Cancelled)
+                {
+                    string adapter, error;
+                    bool filmIn;
+                    int mrc = Engine.MediaCheck(conn, out adapter, out filmIn, out error);
+                    if (j.Cancelled) break;
+                    if (mrc != Engine.OK)
+                    {
+                        onUi(() => Failed(mrc, error));
+                        return;
+                    }
+                    if (!filmIn)
+                    {
+                        waitForEmpty = false;
+                        settled = false;
+                        say("Waiting for a slide");
+                        pause(1);
+                        continue;
+                    }
+                    if (waitForEmpty)
+                    {
+                        say("Take out the slide");
+                        pause(1);
+                        continue;
+                    }
+                    if (!settled)  // just put in: let it settle, and look again before scanning
+                    {
+                        settled = true;
+                        say("Slide in");
+                        pause(1);
+                        continue;
+                    }
+                    // The poll's adapter name is a quick look; "" (unread) is left to the scan's own check.
+                    if (adapter.Length > 0 && adapter != "Mount")
+                    {
+                        onUi(() => ShowError("The slide mount adapter (MA-20) was taken out, so batch scanning stopped.",
+                                             "Batch Scanning Stopped"));
+                        return;
+                    }
+                    o.OutPath = Path.Combine(folder, UniqueName(n.Length == 0 ? DefaultName() : n) + ".tif");
+                    say("Scanning");
+                    Engine.ScanResult result;
+                    int src = Engine.Scan(conn, o, Progress(j), out result);
+                    if (src == Engine.OK)
+                    {
+                        waitForEmpty = true;
+                        onUi(() => BatchCount++);
+                        Finish(src, result);
+                    }
+                    else if (src == Engine.CANCELLED) return;
+                    else if (src == Engine.NO_FILM)  // taken out before the scan began: wait for it, or the next one
+                        onUi(() => Append(Engine.LOG_WARNING, "The slide was taken out before it was scanned."));
+                    else
+                    {
+                        Finish(src, result);  // shows the error
+                        return;
+                    }
+                }
+            }
+            finally { Engine.KeepAwake(false); }
         }
 
         /// Re-process a saved raw scan into NAME_final.tif (dust removal, negative conversion,
@@ -657,6 +853,7 @@ namespace FrameForty
             if (rc == Engine.NOT_FOUND)
             {
                 StatusText = "Scanner not found.";
+                SetAdapter(null);
                 ShowError("Connect the scanner, switch it on and wait about 30 seconds, then press Check.",
                           "Scanner Not Found");
             }

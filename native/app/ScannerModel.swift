@@ -64,6 +64,10 @@ final class ScannerModel: ObservableObject {
     @Published var errorTitle = "Something went wrong"
     @Published var showLog = false          // hidden at launch
     @Published var showThumbnails = false   // the strip of recent scans, hidden at launch
+    /// Batch scanning (Scanner > Batch Scan Slides): each slide put in the MA-20 is scanned
+    /// with the settings as they were when it started, which stay locked until it stops.
+    @Published private(set) var batch = false
+    @Published private(set) var batchCount = 0
     private var launched = false
 
     private var job: JobContext?
@@ -96,7 +100,8 @@ final class ScannerModel: ObservableObject {
     }
 
     private var connection: cs_connection {
-        cs_connection(simulate: simulate ? 1 : 0, sim_frames: 1, sim_brightness: 1.6, sim_strip: simulateStrip ? 1 : 0)
+        cs_connection(simulate: simulate ? 1 : 0, sim_frames: 1, sim_brightness: 1.6, sim_strip: simulateStrip ? 1 : 0,
+                      sim_slide_feed: 0)
     }
 
     /// Runs `work` off the main thread with the UI marked busy.
@@ -188,33 +193,184 @@ final class ScannerModel: ObservableObject {
         return dir.appendingPathComponent("preview.png").path
     }
 
+    /// The settings of a scan or preview, taken on the main thread for a job to use.
+    struct ScanParams {
+        var preview: Bool, dpi: Int, film: Int32, rotate: Int, dust: Bool, color: Bool, keepRaw: Bool
+        var exposureEv: Double, slidesOnly = false
+    }
+
+    private func scanParams(preview: Bool) -> ScanParams {
+        let filmCode: Int32 = film == .auto ? -1 : film == .negative ? 1 : 0
+        return ScanParams(preview: preview, dpi: preview ? 0 : dpi, film: preview && film == .auto ? 0 : filmCode,
+                          rotate: rotate, dust: dust && !preview, color: color && !preview, keepRaw: keepRaw,
+                          exposureEv: Double(exposureHalfStops) / 2)  // previews too, to see its effect
+    }
+
+    /// Runs one scan or preview through the engine (blocking: call it off the main thread).
+    nonisolated private static func runScan(_ conn: cs_connection, _ p: ScanParams, to out: String,
+                                            _ ctx: JobContext) -> (Int32, cs_scan_result) {
+        var result = cs_scan_result()
+        let rc: Int32 = out.withCString { path in
+            var r = cs_scan_request(preview: p.preview ? 1 : 0, dpi: Int32(p.dpi), film: p.film,
+                                    rotate: Int32(p.rotate), infrared: p.dust ? 1 : 0, autofocus: -1,
+                                    color: p.color ? 1 : 0, dust: p.dust ? 1 : 0, proof: 0, frame: 0,
+                                    strip_preview: 1, pictures: nil, keep_raw: p.keepRaw ? 1 : 0,
+                                    exposure_ev: p.exposureEv, out_path: path, slides_only: p.slidesOnly ? 1 : 0)
+            return withUnsafePointer(to: conn) { c in
+                Self.withProgress(ctx) { cb, ptr in cs_scan(c, &r, cb, ptr, &result) }
+            }
+        }
+        return (rc, result)
+    }
+
     func scan(preview: Bool = false) {
         let out: String
         do {
             out = try preview ? Self.freshPreviewPath()
-                              : folder.appendingPathComponent(uniqueName(cleanName.isEmpty ? defaultName() : cleanName) + ".tif").path
+                              : folder.appendingPathComponent(uniqueName(cleanName.isEmpty ? Self.defaultName() : cleanName) + ".tif").path
         } catch {
             showError(error.localizedDescription)
             return
         }
         let conn = connection
-        let filmCode: Int32 = film == .auto ? -1 : film == .negative ? 1 : 0
-        let req = (preview: preview, dpi: preview ? 0 : dpi, film: preview && film == .auto ? 0 : filmCode,
-                   rotate: rotate, dust: dust && !preview, color: color && !preview, keepRaw: keepRaw,
-                   exposureEv: Double(exposureHalfStops) / 2)  // previews too, to see its effect
+        let params = scanParams(preview: preview)
         run(preview ? "Preview" : "Scan") { ctx in
-            var result = cs_scan_result()
-            let rc: Int32 = out.withCString { path in
-                var r = cs_scan_request(preview: req.preview ? 1 : 0, dpi: Int32(req.dpi), film: req.film,
-                                        rotate: Int32(req.rotate), infrared: req.dust ? 1 : 0, autofocus: -1,
-                                        color: req.color ? 1 : 0, dust: req.dust ? 1 : 0, proof: 0, frame: 0,
-                                        strip_preview: 1, pictures: nil, keep_raw: req.keepRaw ? 1 : 0,
-                                        exposure_ev: req.exposureEv, out_path: path)
-                return withUnsafePointer(to: conn) { c in
-                    Self.withProgress(ctx) { cb, ptr in cs_scan(c, &r, cb, ptr, &result) }
-                }
-            }
+            let (rc, result) = Self.runScan(conn, params, to: out, ctx)
             self.finish(rc, result)
+        }
+    }
+
+    // MARK: batch scanning
+
+    /// Batch scanning is offered only when the last check found the MA-20 slide mount
+    /// adapter (it's checked again when it starts, on every poll and in every scan).
+    var batchAvailable: Bool { status.map { Self.string($0.adapter_name) == "Mount" } ?? false }
+
+    /// Scanner > Batch Scan Slides: on starts watching for slides, off stops.
+    func setBatch(_ on: Bool) {
+        if on { startBatch() } else if batch { cancel() }
+    }
+
+    /// Watches the scanner and scans each slide put in, with the settings as they are now,
+    /// until stopped (Cancel or the menu item). Only with the MA-20 slide mount adapter: it
+    /// checks that before starting, on every poll and in every scan (the engine refuses a
+    /// scan with any other adapter). A slide already in is scanned at once; after each scan
+    /// the slide must be taken out before the next one counts, so none is scanned twice.
+    func startBatch() {
+        guard !busy, !batch, batchAvailable else { return }
+        var conn = connection
+        conn.sim_slide_feed = 1  // the simulator takes each slide out and puts the next one in
+        var params = scanParams(preview: false)
+        params.slidesOnly = true
+        let folder = self.folder, name = cleanName
+        batch = true
+        batchCount = 0
+        run("Batch Scan") { ctx in
+            self.batchLoop(ctx, conn, params, folder: folder, name: name)
+            DispatchQueue.main.async {
+                self.append(Int32(CS_INFO), "Batch scanning stopped: \(self.batchCount) slide(s) scanned.")
+                self.batch = false
+            }
+        }
+    }
+
+    nonisolated private func batchLoop(_ ctx: JobContext, _ conn: cs_connection, _ params: ScanParams,
+                                       folder: URL, name: String) {
+        func onMain(_ f: @escaping @MainActor () -> Void) { DispatchQueue.main.async { f() } }
+        func say(_ text: String) { onMain { if !ctx.cancelled { self.stage = text; self.fraction = -1 } } }
+        func pause(_ seconds: Double) {
+            let end = Date().addingTimeInterval(seconds)
+            while !ctx.cancelled && Date() < end { Thread.sleep(forTimeInterval: 0.1) }
+        }
+
+        // The MA-20, and nothing else, before anything is scanned.
+        say("Checking the scanner")
+        var st = cs_status()
+        let rc = withUnsafePointer(to: conn) { cs_check($0, &st) }
+        guard rc == CS_OK else {
+            let err = Self.string(st.error)
+            onMain { self.failed(rc, err) }
+            return
+        }
+        let adapter = Self.string(st.adapter_name)
+        guard adapter == "Mount" else {
+            let has = adapter.isEmpty ? "no adapter" : "the \(Self.string(st.adapter))"
+            onMain {
+                self.status = st
+                self.statusText = self.describe(st)
+                self.showError("Batch scanning works only with the MA-20 slide mount adapter, and the scanner has "
+                               + "\(has). Put in the MA-20, press Check, then turn on batch scanning again.",
+                               title: "Batch Scanning Needs the Slide Adapter")
+            }
+            return
+        }
+        onMain {
+            self.status = st
+            self.statusText = self.describe(st)
+        }
+
+        cs_keep_awake(1)  // between scans too: a batch can wait a long time for the next slide
+        defer { cs_keep_awake(0) }
+        var waitForEmpty = false  // after a scan: the slide must come out before the next one
+        var settled = true        // a slide already in is scanned at once; one put in, after a second
+        while !ctx.cancelled {
+            var m = cs_media()
+            let mrc = withUnsafePointer(to: conn) { cs_media_check($0, &m) }
+            if ctx.cancelled { break }
+            guard mrc == CS_OK else {
+                let err = Self.string(m.error)
+                onMain { self.failed(mrc, err) }
+                return
+            }
+            if m.film_loaded == 0 {
+                waitForEmpty = false
+                settled = false
+                say("Waiting for a slide")
+                pause(1)
+                continue
+            }
+            if waitForEmpty {
+                say("Take out the slide")
+                pause(1)
+                continue
+            }
+            if !settled {  // just put in: let it settle, and look again before scanning
+                settled = true
+                say("Slide in")
+                pause(1)
+                continue
+            }
+            // The poll's adapter name is a quick look; "" (unread) is left to the scan's own check.
+            let now = Self.string(m.adapter_name)
+            if !now.isEmpty && now != "Mount" {
+                onMain {
+                    self.showError("The slide mount adapter (MA-20) was taken out, so batch scanning stopped.",
+                                   title: "Batch Scanning Stopped")
+                }
+                return
+            }
+            let out = folder.appendingPathComponent(
+                Self.uniqueName(name.isEmpty ? Self.defaultName() : name, in: folder) + ".tif").path
+            say("Scanning")
+            let (src, result) = Self.runScan(conn, params, to: out, ctx)
+            if src == CS_OK {
+                waitForEmpty = true
+                let show = Self.string(result.show_path)
+                onMain {
+                    self.batchCount += 1
+                    if !show.isEmpty { self.shown = URL(fileURLWithPath: show) }
+                    self.refreshFiles()
+                }
+            } else if src == CS_CANCELLED {
+                return
+            } else if src == CS_NO_FILM {
+                // taken out before the scan began: wait for it, or the next one
+                onMain { self.append(Int32(CS_WARNING), "The slide was taken out before it was scanned.") }
+            } else {
+                let err = Self.string(result.error)
+                onMain { self.failed(src, err) }
+                return
+            }
         }
     }
 
@@ -281,7 +437,7 @@ final class ScannerModel: ObservableObject {
         return String(name.trimmingCharacters(in: .whitespaces).unicodeScalars.filter { allowed.contains($0) })
     }
 
-    private func defaultName() -> String {
+    nonisolated private static func defaultName() -> String {
         let f = DateFormatter()
         f.dateFormat = "'scan_'yyyyMMdd_HHmmss"
         return f.string(from: Date())
@@ -289,7 +445,9 @@ final class ScannerModel: ObservableObject {
 
     /// `name`, or name-2, name-3 … so no earlier scan is overwritten (a scan's files are
     /// NAME.tif / .png, NAME_<n>.tif and NAME[_n]_final / _ir / _proof / _survey / _mask).
-    func uniqueName(_ name: String) -> String {
+    func uniqueName(_ name: String) -> String { Self.uniqueName(name, in: folder) }
+
+    nonisolated static func uniqueName(_ name: String, in folder: URL) -> String {
         let existing = (try? FileManager.default.contentsOfDirectory(atPath: folder.path)) ?? []
         func taken(_ n: String) -> Bool {
             let pattern = "^" + NSRegularExpression.escapedPattern(for: n) + "(\\.|_(\\d+|final|ir|proof|survey|mask)\\b)"

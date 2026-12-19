@@ -44,7 +44,7 @@ struct Args {
 
 const char* USAGE =
     "usage: coolscan-native COMMAND [options]\n"
-    "commands: devices, probe, preview, scan, strip, process, eject, load, reset,\n"
+    "commands: devices, probe, watch, preview, scan, strip, process, eject, load, reset,\n"
     "          driver status|install|remove (Windows: the scanner's WinUSB driver; administrator)\n"
     "common: --simulate [--sim-frames N] [--sim-no-film] [--sim-brightness X], -v, --trace,\n"
     "        --read-kb KB, --frame-offset UNITS\n"
@@ -54,6 +54,7 @@ const char* USAGE =
     "scan:   --infrared, --depth 8|max, --samples N, --ae, --aewb, --proof, --dust, --color, --meter-balance\n"
     "strip:  as scan, plus --pictures 1,3 --survey-only --survey-dpi N --margin MM\n"
     "        (scan with the SA-21 and no --frame does the same)\n"
+    "watch:  print what the scanner reports every second (Ctrl+C stops), --count N, --interval S\n"
     "process NAME.tif: -o FILE, --ir FILE, --no-dust, --no-color, --negative | --positive, --proof\n"
     "scan/process: --sensitivity X, --strength X, --saturation X, --save-mask\n";
 
@@ -61,7 +62,7 @@ const char* USAGE =
 const char* VALUED[] = {"-o", "--out", "--dpi", "--frame", "--frame-shift", "--focus", "--rotate", "--read-kb",
                         "--frame-offset", "--sim-frames", "--sim-brightness", "--depth", "--samples",
                         "--ir", "--sensitivity", "--strength", "--saturation", "--pictures", "--survey-dpi",
-                        "--margin", "--sim-strip-opts", "--exposure-ev"};
+                        "--margin", "--sim-strip-opts", "--exposure-ev", "--count", "--interval"};
 
 Args parse(int argc, char** argv) {
     Args a;
@@ -238,6 +239,40 @@ int cmd_driver(const Args& a) {
 #endif
 }
 
+// For finding out what the scanner reports as film goes in and out (batch scanning relies
+// on it): one line per poll, with the raw TEST UNIT READY sense, the adapter and film state,
+// as the app's batch mode sees them (check_media).
+int cmd_watch(const Args& a) {
+    OpenOptions o = open_options(a);
+    int count = std::atoi(a.get("--count", "0").c_str());
+    double interval = std::atof(a.get("--interval", "1").c_str());
+    if (interval < 0.1) interval = 0.1;
+    double t0 = now_s();
+    for (int i = 0; count <= 0 || i < count; i++) {
+        if (i) sleep_s(interval);
+        std::string line;
+        try {
+            auto cs = connect_scanner(o);
+            cs->issue(Bytes(6, 0), {}, 0, false);
+            Sense s = cs->sense;
+            line = strf("TUR %02x-%02x-%02x-%02x", s.key, s.asc, s.ascq, s.info);
+            std::string adapter;
+            try {
+                adapter = cs->query_adapter();
+            } catch (const CoolscanError& e) {
+                adapter = std::string("? (") + e.what() + ")";
+            }
+            bool film = cs->film_present();
+            line += strf("  adapter '%s'  film %s", adapter.c_str(), film ? "yes" : "no");
+        } catch (const std::exception& e) {
+            line = std::string("error: ") + e.what();
+        }
+        std::printf("%7.1f s  %s\n", now_s() - t0, line.c_str());
+        std::fflush(stdout);
+    }
+    return 0;
+}
+
 int cmd_simple(const Args& a, const std::string& action) {
     auto cs = open_scanner(open_options(a));
     if (action == "eject") cs->eject();
@@ -274,6 +309,7 @@ int main(int argc, char** argv) {
         if (a.command == "devices") return cmd_devices();
         if (a.command == "driver") return cmd_driver(a);
         if (a.command == "probe") return cmd_probe(a);
+        if (a.command == "watch") return cmd_watch(a);
         if (a.command == "preview") { run_preview(open_options(a), job_from_args(a, true)); return 0; }
         if (a.command == "process") return cmd_process(a);
         if (a.command == "strip") {

@@ -18,9 +18,12 @@ struct OpenOptions {
     bool trace = false;              // log every USB transfer (Debug level)
     std::optional<int> read_kb;      // KiB per image READ (0 = one line per READ)
     std::optional<int> frame_offset; // experimental strip window spacing
+    bool quiet = false;              // don't log which scanner is used (status polls)
 };
 
 std::unique_ptr<Coolscan> open_scanner(const OpenOptions& o);
+// Only the connection: no INQUIRY, MODE SELECT or reservation (for quick status polls).
+std::unique_ptr<Coolscan> connect_scanner(const OpenOptions& o);
 
 struct MeterOptions {
     double target = 0.90, pct = 99.9, start_factor = 0.35, max_factor = 4.0;

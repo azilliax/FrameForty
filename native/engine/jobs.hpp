@@ -47,6 +47,9 @@ struct ScanJob {
     // (+ NAME_ir.tif, NAME_survey.png for strips) beside NAME_final.tif, as the Python tools
     // do; false saves only the finished picture, as NAME.tif.
     bool keep_raw = true;
+    // Not empty: refuse to scan unless this adapter is in the scanner (batch scanning of
+    // slides passes "Mount", the MA-20, so a strip in the SA-21 is never scanned by it).
+    std::string require_adapter;
 };
 
 struct JobResult {
@@ -61,6 +64,15 @@ JobResult run_preview(const OpenOptions& o, const ScanJob& j, const Progress& pr
 JobResult run_scan(const OpenOptions& o, const ScanJob& j, const Progress& progress = nullptr);
 // Whole pictures from a strip in the SA-21: NAME_1.tif, NAME_2.tif, ... and NAME_survey.png.
 JobResult run_strip(const OpenOptions& o, const ScanJob& j, const Progress& progress = nullptr);
+
+// What's in the scanner, asked quickly (no reservation, nothing logged at Info): for
+// watching for a slide to be put in. `adapter` is the firmware's name ("Mount", "6Strip"),
+// "" if the scanner didn't say.
+struct MediaState {
+    std::string adapter;
+    bool film = false;
+};
+MediaState check_media(const OpenOptions& o);
 
 std::string path_stem(const std::string& path);  // "a/b.tif" -> "a/b"
 

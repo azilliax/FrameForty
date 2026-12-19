@@ -7,17 +7,22 @@
 
 namespace cs {
 
-std::unique_ptr<Coolscan> open_scanner(const OpenOptions& o) {
+std::unique_ptr<Coolscan> connect_scanner(const OpenOptions& o) {
     std::unique_ptr<Transport> t;
     double poll = 1.0;
     if (o.simulate) {
         t = std::make_unique<SimulatedLS40>(o.sim);
         poll = 0.01;
     } else {
-        t = open_usb(30000, o.trace);
+        t = open_usb(30000, o.trace, o.quiet);
     }
     auto cs = std::make_unique<Coolscan>(std::move(t), 120, poll);
     if (o.read_kb) cs->read_chunk_bytes = *o.read_kb * 1024;
+    return cs;
+}
+
+std::unique_ptr<Coolscan> open_scanner(const OpenOptions& o) {
+    auto cs = connect_scanner(o);
     cs->open();
     if (o.frame_offset) {
         logf(Level::Info, "frame offset %d (instead of %d)", *o.frame_offset, cs->info.frame_offset);

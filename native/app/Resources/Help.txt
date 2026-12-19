@@ -24,6 +24,15 @@ No file is ever overwritten: a name already used gets -2, -3 and so on.
 Saved in shows the folder; Change… picks another, and the folder button shows the files in the Finder.
 Scanner > Process a Saved Scan… (Command-O) runs dust removal, negative conversion and colour correction again on a raw scan kept with Also Keep Raw Scans; the result is NAME_final.tif.
 
+Batch scanning (slides)
+To scan a pile of slides without touching the computer, use the MA-20 slide mount adapter and turn on Scanner > Batch Scan Slides (Command-B).
+- FrameForty then watches the scanner. Each slide you put in is scanned with the settings as they were when batch scanning started, then shown. A slide that's already in is scanned straight away.
+- When a slide is done, the bar at the bottom says Take out the slide. Take it out and put in the next. FrameForty waits until the scanner is empty, so a slide is never scanned twice.
+- The settings are locked while batch scanning is on. Files are named as usual: with a Name, NAME.tif, NAME-2.tif, NAME-3.tif and so on; without one, by date and time.
+- It works only with the MA-20. The menu item is available when Device Status shows MA-20 slides (press Check after changing the adapter), and batch scanning stops if another adapter is put in.
+- To stop, choose Batch Scan Slides again or press Stop Batch in the bar at the bottom. Stopping during a scan stops that scan too.
+- The Mac is kept awake while batch scanning is on, also while it waits for the next slide.
+
 Film strips (SA-21)
 Load the strip emulsion side up (the dull side), the end with picture 1 first. The adapter pulls it in by itself.
 - Preview scans the whole strip quickly and shows where the pictures are.
