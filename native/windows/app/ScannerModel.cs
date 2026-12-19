@@ -181,9 +181,9 @@ namespace FrameForty
         public bool NotBatch { get { return !batch; } }
         public string CancelText { get { return batch ? "Stop Batch" : "Cancel"; } }
 
-        int batchCount;
-        public int BatchCount { get { return batchCount; } private set { if (SetField(ref batchCount, value)) Raise("BatchText"); } }
-        public string BatchText { get { return "Batch · " + batchCount + " scanned"; } }
+        long batchCount;  // shown in full: the status bar fits a 10-digit count (MinWidth)
+        public long BatchCount { get { return batchCount; } private set { if (SetField(ref batchCount, value)) Raise("BatchText"); } }
+        public string BatchText { get { return "Batch · " + batchCount.ToString("N0", CultureInfo.CurrentCulture) + " scanned"; } }
 
         /// The adapter the last check found ("Mount" = MA-20 slides), null if none.
         string adapterName;

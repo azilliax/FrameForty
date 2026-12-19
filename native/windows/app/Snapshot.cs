@@ -38,7 +38,7 @@ namespace FrameForty
             string show = Env("_SHOW") ?? "";
             model.ShowLog = show.Contains("log");
             model.ShowThumbnails = show.Contains("recent");
-            main.Width = 1000;
+            main.Width = 1100;
             double h;
             main.Height = double.TryParse(Env("_HEIGHT"), out h) ? h : 760;
         }

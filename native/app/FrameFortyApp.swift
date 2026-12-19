@@ -11,7 +11,9 @@ struct FrameFortyApp: App {
         WindowGroup("FrameForty") {
             ContentView()
                 .environmentObject(model)
-                .frame(minWidth: 900, minHeight: 630)  // the sidebar's settings fit without scrolling
+                // the sidebar's settings fit without scrolling, and the status bar fits on one line
+                // in a batch with a 10-digit count (1090 pt measured: COOLSCAN_MEASURE_STATUS)
+                .frame(minWidth: 1100, minHeight: 630)
         }
         .commands {
             CommandGroup(replacing: .newItem) {}
@@ -307,16 +309,18 @@ struct StatusBar: View {
                 Label("Batch · \(model.batchCount) scanned", systemImage: "square.stack.3d.up")
                     .foregroundStyle(Color.accentColor)
                     .monospacedDigit()
+                    .lineLimit(1)
+                    .fixedSize()
             }
             if model.busy {
                 if model.fraction >= 0 {
                     ProgressView(value: model.fraction).frame(width: 160)
-                    Text("\(model.stage) \(Int(model.fraction * 100))%").monospacedDigit()
+                    Text("\(model.stage) \(Int(model.fraction * 100))%").monospacedDigit().lineLimit(1).fixedSize()
                 } else {
                     ProgressView().controlSize(.small)
-                    Text(model.stage)
+                    Text(model.stage).lineLimit(1).fixedSize()
                 }
-                Button(model.batch ? "Stop Batch" : "Cancel") { model.cancel() }
+                Button(model.batch ? "Stop Batch" : "Cancel") { model.cancel() }.fixedSize()
             } else {
                 Text("Ready").foregroundStyle(.secondary)
             }
@@ -367,6 +371,7 @@ enum Snapshot {
     /// COOLSCAN_SNAPSHOT_DELAY sets the seconds before the picture (default 5).
     @MainActor static func scheduleIfRequested(_ model: ScannerModel) {
         let env = ProcessInfo.processInfo.environment
+        if env["COOLSCAN_MEASURE_STATUS"] != nil { return measureStatusBar(model) }
         guard let path = env["COOLSCAN_SNAPSHOT"] else { return }
         if let a = env["COOLSCAN_SNAPSHOT_APPEARANCE"] {
             NSApp.appearance = NSAppearance(named: a == "dark" ? .darkAqua : .aqua)
@@ -375,7 +380,7 @@ enum Snapshot {
         DispatchQueue.main.asyncAfter(deadline: .now() + 3) {
             if let main = NSApp.windows.first(where: { $0.title == "FrameForty" }) {
                 var f = main.frame
-                f.size = NSSize(width: 1000, height: 860)
+                f.size = NSSize(width: 1100, height: 860)
                 if let h = env["COOLSCAN_SNAPSHOT_HEIGHT"].flatMap(Double.init) { f.size.height = h }
                 main.setFrame(f, display: true)
             }
@@ -404,6 +409,36 @@ enum Snapshot {
                 try? rep.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: path))
             }
             NSApp.terminate(nil)
+        }
+    }
+
+    /// COOLSCAN_MEASURE_STATUS=1: print the width the status bar needs on one line in the
+    /// widest states of a batch (a 10-digit count), then quit.
+    @MainActor static func measureStatusBar(_ model: ScannerModel) {
+        DispatchQueue.main.asyncAfter(deadline: .now() + 3) {
+            let cases: [(String, Double)] = [("Scanning", 1.0), ("Removing dust and scratches", -1),
+                                             ("Checking the scanner", -1), ("Waiting for a slide", -1)]
+            for (stage, fraction) in cases {
+                model.showBatchStatusForMeasuring(count: 9_999_999_999, stage: stage, fraction: fraction)
+                let view = NSHostingView(rootView: StatusBar().environmentObject(model).fixedSize())
+                print(String(format: "status bar %@ %@: %.1f pt", stage, fraction >= 0 ? "100%" : "", view.fittingSize.width))
+            }
+            fflush(stdout)
+            // With COOLSCAN_SNAPSHOT too: the widest state, in a window at its minimum width.
+            guard let path = ProcessInfo.processInfo.environment["COOLSCAN_SNAPSHOT"],
+                  let main = NSApp.windows.first(where: { $0.title == "FrameForty" }) else { exit(0) }
+            model.showBatchStatusForMeasuring(count: 9_999_999_999, stage: "Scanning", fraction: 1.0)
+            main.setContentSize(NSSize(width: 100, height: 700))  // clamped to the minimum
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1) {
+                print(String(format: "window content width: %.0f pt", main.contentView?.bounds.width ?? 0))
+                if let view = main.contentView?.superview ?? main.contentView,
+                   let rep = view.bitmapImageRepForCachingDisplay(in: view.bounds) {
+                    view.cacheDisplay(in: view.bounds, to: rep)
+                    try? rep.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: path))
+                }
+                fflush(stdout)
+                exit(0)
+            }
         }
     }
 }

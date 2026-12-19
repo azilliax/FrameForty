@@ -554,6 +554,17 @@ final class ScannerModel: ObservableObject {
         return [scanner, adapter, s.film_loaded != 0 ? "film loaded" : "no film"].joined(separator: " · ")
     }
 
+    // MARK: development aid
+
+    /// For measuring the status bar (COOLSCAN_MEASURE_STATUS): the state of a batch, as if running.
+    func showBatchStatusForMeasuring(count: Int, stage: String, fraction: Double) {
+        batch = true
+        batchCount = count
+        busy = true
+        self.stage = stage
+        self.fraction = fraction
+    }
+
     nonisolated static func string<T>(_ tuple: T) -> String {
         withUnsafeBytes(of: tuple) { raw in
             let bytes = raw.bindMemory(to: CChar.self)
