@@ -1,6 +1,6 @@
 # FrameForty
 
-Software to run the **Nikon Coolscan IV ED (LS-40)** film scanner on current computers, with no Nikon software. The app talks to the scanner over USB itself: on macOS it needs no driver at all, and on Windows it uses WinUSB, which is part of Windows.
+Software to run the **Nikon Coolscan IV ED (LS-40)** film scanner on current computers, with no Nikon software. The app talks to the scanner over USB itself: on macOS it needs no driver at all, on Windows it uses WinUSB, which is part of Windows, and on Linux the kernel's own USB interface.
 
 - **Slides** (MA-20 slide mount adapter) and **film strips** (SA-21 strip adapter: every picture scanned whole, even where it lies across two of the scanner's windows).
 - **Infrared dust removal** for slides and colour negatives; dust and scratch removal from the picture itself for black-and-white film, which blocks infrared.
@@ -13,9 +13,10 @@ Software to run the **Nikon Coolscan IV ED (LS-40)** film scanner on current com
 |---|---|---|
 | **FrameForty for macOS** (SwiftUI) | macOS 13 or newer, **Apple Silicon** | Slides, colour and black-and-white negative strips |
 | **FrameForty for Windows** (WPF) | Windows 10 (1903 or newer) and 11, x64 | Slides (MA-20); the strip adapter not yet |
+| **FrameForty for Linux** (GTK 4) | GTK 4.10 or newer, x86-64 | Not yet: only the simulated scanner |
 | **`coolscan` Python tools** | macOS, Windows | Everything above (the original version) |
 
-Both apps share one C++ engine and do the same scanning and processing; they're 5–7 times faster at processing than the Python tools.
+The apps share one C++ engine and do the same scanning and processing; they're 5–7 times faster at processing than the Python tools.
 
 - Used with one LS-40 (firmware 1.05). The command layer is ported from SANE's `coolscan3` driver, so the LS-50 and LS-5000 may work too, but they haven't been tried.
 - The macOS app isn't built for Intel Macs yet: the Intel build compiles but hasn't been run.
@@ -43,6 +44,10 @@ No driver is needed: connect the scanner and open the app.
 
 To uninstall, use **Settings › Apps**. The scanner's driver stays attached; remove it from the app first if you want it gone too.
 
+### Linux
+
+Install the package you built (see below): `sudo apt install ./frameforty_VERSION_amd64.deb`. It needs only GTK 4, and it installs a udev rule that lets you use the scanner without administrator rights. If the scanner was already connected, unplug it and plug it back in.
+
 ### Using it
 
 1. Connect the scanner and switch it on (it takes about 30 seconds to get ready).
@@ -57,7 +62,7 @@ Only one program can use the scanner at a time. If a scan is interrupted (by unp
 
 ## Building from source
 
-Both apps are built from `native/`: the engine in `native/engine/`, the macOS app in `native/app/`, the Windows app in `native/windows/`.
+The apps are built from `native/`: the engine in `native/engine/`, the macOS app in `native/app/`, the Windows app in `native/windows/`, the Linux app in `native/linux/`.
 
 ### macOS
 
@@ -85,9 +90,22 @@ native\windows\build.cmd release     :: everything: build, engine tests, then th
 
 The app ends up in `native\build\windows\FrameForty\` (FrameForty.exe and frameforty-engine.dll) and the installer in `native\build\windows\installer\FrameForty-VERSION.msi`. The C++ runtime is linked in, so nothing else needs installing on the user's PC. The MSI is made with WiX 5, which the build fetches by itself. The version comes from `native/windows/app/AssemblyInfo.cs` (keep it the same as the Mac's).
 
+### Linux
+
+You need a C++ compiler, make and GTK 4's development files. On Debian and Ubuntu:
+
+```bash
+sudo apt install build-essential pkg-config libgtk-4-dev
+make -C native          # native/build/frameforty and the coolscan-native command
+make -C native test     # engine tests, and the USB code against a simulated scanner
+make -C native deb      # the package: native/build/dist/frameforty_VERSION_ARCH.deb
+```
+
+`make -C native cli` builds only the command-line tool, without GTK. A package runs on the distribution release it was built on and newer ones. The version comes from `native/app/Info.plist`, as on the Mac.
+
 ### Command line
 
-Both builds also make `coolscan-native` (devices, probe, preview, scan, strip, process, eject, load, reset; on Windows also `driver status|install|remove`), with the same options as the Python `coolscan` command below.
+The builds also make `coolscan-native` (devices, probe, preview, scan, strip, process, eject, load, reset; on Windows also `driver status|install|remove`), with the same options as the Python `coolscan` command below.
 
 ---
 
@@ -134,12 +152,13 @@ python -m coolscan gui                          # the same in a local web page
 ## Layout
 
 ```
-native/engine/         C++ engine: USB (IOKit / WinUSB), protocol, simulator, scanning, strips,
-                       processing; capi.h is the C interface both apps use
+native/engine/         C++ engine: USB (IOKit / WinUSB / usbfs), protocol, simulator, scanning, strips,
+                       processing; capi.h is the C interface the apps use
 native/app/            the macOS app (SwiftUI); Resources/ holds the About and Help texts
 native/windows/app/    the Windows app (WPF, C#, .NET Framework 4.8)
 native/windows/installer/   the MSI (WiX)
 native/windows/build.cmd    the Windows build
+native/linux/app/      the Linux app (GTK 4, C++); beside it the udev rule, icons and .deb packaging
 native/cli/            the coolscan-native command
 native/tests/          engine tests
 coolscan/              the Python tools: protocol.py (command layer), strip.py, dust.py, color.py,

@@ -1,0 +1,55 @@
+FrameForty Help
+
+Getting started
+1. Connect the scanner by USB and switch it on. It takes about 30 seconds to get ready after power-on.
+2. Open FrameForty. It looks for the scanner by itself; Device Status shows the scanner, the adapter and whether film is loaded. Press Check to look again (for example after switching the scanner on).
+3. Insert a slide (MA-20) or a strip (SA-21), choose the film type and settings, then press Preview or Scan.
+
+Film
+Auto detects slides, colour negatives and black-and-white negatives from the scan. Choose Slide or Negative to override it.
+
+Scan settings
+- Resolution: 2900 dpi is the scanner's full resolution. Lower resolutions are faster.
+- Rotate: the scanner reads across the film, so landscape pictures come out on their side. Rotate turns the saved files.
+- Remove dust and scratches: on slides and colour negatives, uses the scanner's infrared channel. Black-and-white film blocks infrared, so there dust and scratches are found in the picture itself.
+- Colour correction: sets black and white points and balances the colours (fade correction for old slides). Negatives are always converted to positives.
+- Exposure: Auto measures each picture first, so its brightest parts come out just short of clipping. Choose brighter or darker (in half stops, up to 2 either way) to adjust that exposure, for example to see more into dark parts of a dense slide; brighter can clip the highlights (the log reports clipped highlights after each scan). It applies to Preview as well, so you can check it first. Each time FrameForty starts it's back on Auto.
+- Name: the files' name. Left empty, it's scan_ followed by the date and time.
+
+Files
+Each scan is saved as one file, NAME.tif: the finished 16-bit picture (sRGB with colour correction, and always for a negative).
+To keep the raw scan as well, turn on Scanner > Also Keep Raw Scans. Then NAME.tif is the raw, linear scan (a negative stays a negative), NAME_ir.tif its infrared channel (with dust removal), and the finished picture is NAME_final.tif. Only a raw scan can be processed again later.
+Previews are only shown, not saved with the scans (they're kept in FrameForty's own folder until the next preview).
+No file is ever overwritten: a name already used gets -2, -3 and so on.
+Saved in shows the folder; Change… picks another, and the folder button shows the files in the file manager.
+File > Process a Saved Scan… (Ctrl+O) runs dust removal, negative conversion and colour correction again on a raw scan kept with Also Keep Raw Scans; the result is NAME_final.tif.
+
+Batch scanning (slides)
+To scan a pile of slides without touching the computer, use the MA-20 slide mount adapter and turn on Scanner > Batch Scan Slides (Ctrl+B).
+- FrameForty then watches the scanner. Each slide you put in is scanned with the settings as they were when batch scanning started, then shown. A slide that's already in is scanned straight away.
+- When a slide is done, the bar at the bottom says Take out the slide. Take it out and put in the next. FrameForty waits until the scanner is empty, so a slide is never scanned twice.
+- The settings are locked while batch scanning is on. Files are named as usual: with a Name, NAME.tif, NAME-2.tif, NAME-3.tif and so on; without one, by date and time.
+- It works only with the MA-20. The menu item is available when Device Status shows MA-20 slides (press Check after changing the adapter), and batch scanning stops if another adapter is put in.
+- To stop, choose Batch Scan Slides again or press Stop Batch in the bar at the bottom. Stopping during a scan stops that scan too.
+- The computer is kept awake while batch scanning is on, also while it waits for the next slide.
+
+Film strips (SA-21)
+Load the strip emulsion side up (the dull side), the end with picture 1 first. The adapter pulls it in by itself.
+- Preview scans the whole strip quickly and shows where the pictures are.
+- Scan scans every picture whole: NAME_1.tif, NAME_2.tif and so on. Most pictures lie partly in two of the scanner's windows; the parts are scanned with the same exposure and focus and joined.
+- The scanner can't reach the very end of some strips. When a picture runs past what it can scan, the log says so. Turning the strip round (other end first, emulsion still up) scans that picture whole as picture 1.
+- The SA-21 ejects a strip by itself after about 10 minutes without use. Load it again before scanning.
+
+View
+View > Show Recent Scans shows the strip of recent scans below the picture. View > Show Log shows the scanner's messages, which help when something goes wrong. Both are also in the bar at the bottom of the window.
+
+Simulated scanner
+Scanner > Use Simulated Scanner runs the app without a scanner, on a built-in simulated LS-40 with a test slide. Simulated Strip Adapter (SA-21) adds a simulated strip of four negatives.
+
+Troubleshooting
+- Scanner not found: check the cable and power, wait 30 seconds after power-on, then press Check. A different USB port, cable or adapter can help.
+- "You don't have permission to use it": Linux needs a rule that lets you use the scanner. The FrameForty package installs it, and so does SANE; otherwise copy 60-frameforty.rules to /etc/udev/rules.d. Then unplug the scanner and plug it back in.
+- "Another program may be using it": only one program can use the scanner at a time. Close other scanning software.
+- If a scan is interrupted (for example the computer lost power mid-scan), the scanner can hang. Switch it off and on before the next scan. Closing FrameForty during a scan stops it cleanly first.
+- "No film": insert a slide or strip. With the SA-21, the strip may have been ejected after sitting idle.
+- The computer is kept awake while a scan runs, so a long scan isn't paused by sleep. Choosing Suspend is held back until it's done; closing a laptop's lid usually still suspends, so leave it open.

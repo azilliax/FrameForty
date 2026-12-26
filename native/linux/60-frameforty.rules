@@ -1,0 +1,7 @@
+# FrameForty: lets the person logged in at the computer use a Nikon Coolscan over USB
+# (LS-40 ED, LS-50 ED, LS-5000 ED), without administrator rights. SANE's own rules do the
+# same, so this is needed only where SANE (libsane) isn't installed.
+#   sudo cp 60-frameforty.rules /etc/udev/rules.d/
+#   then unplug the scanner and plug it back in
+# (The file's number must stay below 73, where systemd acts on the uaccess tag.)
+ACTION!="remove", SUBSYSTEM=="usb", ENV{DEVTYPE}=="usb_device", ATTR{idVendor}=="04b0", ATTR{idProduct}=="4000|4001|4002", TAG+="uaccess"

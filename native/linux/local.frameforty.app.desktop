@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=FrameForty
+GenericName=Film Scanner
+Comment=Scan slides and film strips with a Nikon Coolscan IV ED (LS-40)
+Exec=frameforty
+Icon=local.frameforty.app
+Categories=Graphics;Scanning;Photography;GTK;
+Keywords=scan;film;slide;negative;Nikon;Coolscan;LS-40;
+StartupNotify=true
