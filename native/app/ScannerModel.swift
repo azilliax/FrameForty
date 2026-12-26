@@ -71,6 +71,7 @@ final class ScannerModel: ObservableObject {
     private var launched = false
 
     private var job: JobContext?
+    private var checkWhenIdle = false  // look at the scanner again once the running job has ended
     let dpis = [2900, 1450, 967, 725, 580, 483, 414, 362, 322, 290]
 
     init() {
@@ -121,6 +122,10 @@ final class ScannerModel: ObservableObject {
                 self.stage = ""
                 self.job = nil
                 self.refreshFiles()
+                if self.checkWhenIdle {
+                    self.checkWhenIdle = false
+                    self.check()
+                }
             }
         }
     }
@@ -166,8 +171,9 @@ final class ScannerModel: ObservableObject {
             var err = [CChar](repeating: 0, count: 512)
             let rc = withUnsafePointer(to: conn) { f($0, &err, 512) }
             DispatchQueue.main.async {
-                if rc != CS_OK { self.failed(rc, String(cString: err)) }
-                self.check()
+                // Film loaded or not? Checked when this job has ended: until then the app is busy
+                // and check() does nothing. Not after a failure: a new job clears its alert.
+                if rc == CS_OK { self.checkWhenIdle = true } else { self.failed(rc, String(cString: err)) }
             }
         }
     }
