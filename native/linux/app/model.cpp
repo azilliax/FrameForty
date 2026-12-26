@@ -485,7 +485,9 @@ std::string clean_name(const std::string& name) {
     if (!g_utf8_validate(name.c_str(), -1, nullptr)) return out;
     for (const char* p = name.c_str(); *p; p = g_utf8_next_char(p)) {
         gunichar c = g_utf8_get_char(p);
-        if (g_unichar_isalnum(c) || c == '-' || c == '_' || c == '.') out.append(p, g_utf8_next_char(p));
+        // By length: GLib before 2.84 gives g_utf8_next_char() the type char*, not const char*.
+        const char* next = g_utf8_next_char(p);
+        if (g_unichar_isalnum(c) || c == '-' || c == '_' || c == '.') out.append(p, next - p);
     }
     return out;
 }
