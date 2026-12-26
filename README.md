@@ -172,9 +172,9 @@ Run the Python tests with `pip install pytest && python -m pytest` (the native c
 
 ### CI
 
-`.gitlab-ci.yml` builds and tests on every push, on two self-hosted GitLab runners shared with another project: `macos` (Apple Silicon, shell executor) and `windows` (Windows 11, PowerShell shell executor). Each job builds the engine, CLI and app, runs the engine tests and then the pytest suite. The Windows runner needs the same Build Tools workloads as above, plus Python 3.9 or newer.
+`.gitlab-ci.yml` builds and tests on every push, on three self-hosted GitLab runners shared with another project: `macos` (Apple Silicon, shell executor), `windows` (Windows 11, PowerShell shell executor) and `linux` (Docker executor; the jobs run in `ubuntu:24.04`). Each job builds the engine, CLI and app, runs the engine tests and then the pytest suite. The Windows runner needs the same Build Tools workloads as above, plus Python 3.9 or newer.
 
-To release, set the version in `native/app/Info.plist` and `native/windows/app/AssemblyInfo.cs`, commit, and push a tag `vVERSION` (`git tag -a v0.6.0 -m "notes" && git push origin v0.6.0`). After the tests pass, CI builds `FrameForty-VERSION.dmg` and `FrameForty-VERSION.msi`, stores them in the project's package registry and creates the release on the **Releases** page, with the tag's message as its notes. A tag that doesn't match the version in both files fails before anything is built. A suffix such as `v0.6.0-rc1` is allowed for test releases.
+To release, set the version in `native/app/Info.plist` and `native/windows/app/AssemblyInfo.cs`, commit, and push a tag `vVERSION` (`git tag -a v0.6.0 -m "notes" && git push origin v0.6.0`). After the tests pass, CI builds `FrameForty-VERSION.dmg`, `FrameForty-VERSION.msi` and `frameforty_VERSION_amd64.deb`, stores them in the project's package registry and creates the release on the **Releases** page, with the tag's message as its notes. A tag that doesn't match the version in both files fails before anything is built. A suffix such as `v0.6.0-rc1` is allowed for test releases.
 
 ## Licence
 
