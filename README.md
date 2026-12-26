@@ -170,6 +170,12 @@ CLAUDE.md              detailed development notes, including what was learned fr
 
 Run the Python tests with `pip install pytest && python -m pytest` (the native comparisons run when the native build exists).
 
+### CI
+
+`.gitlab-ci.yml` builds and tests on every push, on two self-hosted GitLab runners shared with another project: `macos` (Apple Silicon, shell executor) and `windows` (Windows 11, PowerShell shell executor). Each job builds the engine, CLI and app, runs the engine tests and then the pytest suite. The Windows runner needs the same Build Tools workloads as above, plus Python 3.9 or newer.
+
+To release, set the version in `native/app/Info.plist` and `native/windows/app/AssemblyInfo.cs`, commit, and push a tag `vVERSION` (`git tag -a v0.6.0 -m "notes" && git push origin v0.6.0`). After the tests pass, CI builds `FrameForty-VERSION.dmg` and `FrameForty-VERSION.msi`, stores them in the project's package registry and creates the release on the **Releases** page, with the tag's message as its notes. A tag that doesn't match the version in both files fails before anything is built. A suffix such as `v0.6.0-rc1` is allowed for test releases.
+
 ## Licence
 
 GPL-2.0-only. The protocol layer is derived from SANE's `coolscan3.c` (© 2007-08 Tower Technologies / Alessandro Zummo, based on `coolscan2.c` by András Major, Ariel Garcia and Giuseppe Sacco), which is licensed under GPL version 2. See `LICENSE`.
