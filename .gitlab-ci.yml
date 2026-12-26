@@ -1,12 +1,17 @@
-# FrameForty CI: build and test on macOS and Windows (no packaging yet).
-# The runners are self-hosted and shared with personal/shotferry:
+# FrameForty CI. The runners are self-hosted and shared with personal/shotferry:
 #   macos    macOS on Apple Silicon, shell executor (Command Line Tools, Homebrew python3)
-#   windows  Windows 11 x64, shell executor (PowerShell). Needs Visual Studio 2022 Build Tools
-#            with "Desktop development with C++" and ".NET desktop build tools", and
-#            Python 3.9 or newer (the py launcher or python on PATH).
+#   windows  Windows 11 x64, shell executor (PowerShell), with Visual Studio 2022 Build Tools
+#            ("Desktop development with C++" and ".NET desktop build tools") and Python 3.9+
 #
-# Each job builds the native engine, CLI, engine tests and app, runs the engine tests,
-# then runs the pytest suite, whose native-against-Python comparisons use the build.
+# Every push: each test job builds the native engine, CLI, engine tests and app, runs the
+# engine tests, then the pytest suite, whose native-against-Python comparisons use the build.
+#
+# A tag vVERSION (or vVERSION-SUFFIX, such as v0.6.0-rc1) also builds the disk image and
+# the MSI, uploads them to the project's package registry (generic package "frameforty",
+# version = the tag without its v) and makes a GitLab release that links to them. VERSION
+# must be the version in native/app/Info.plist and native/windows/app/AssemblyInfo.cs; a
+# tag that doesn't match fails before anything is built. The tag's message, if it has one,
+# becomes the release notes.
 
 workflow:
   rules:
@@ -16,11 +21,14 @@ workflow:
     - if: $CI_COMMIT_BRANCH
     - if: $CI_COMMIT_TAG
 
-stages: [test]
+stages: [test, build, release]
 
 variables:
   PIP_CACHE_DIR: $CI_PROJECT_DIR/.pip-cache
   PIP_DISABLE_PIP_VERSION_CHECK: "1"
+  PACKAGE_URL: $CI_API_V4_URL/projects/$CI_PROJECT_ID/packages/generic/frameforty
+
+# ---- Build and test, every push ----------------------------------------
 
 test:macos:
   tags: [macos]
@@ -49,3 +57,79 @@ test:windows:
     - if (Get-Command py -ErrorAction SilentlyContinue) { py -3 -m venv .venv } elseif (Get-Command python -ErrorAction SilentlyContinue) { python -m venv .venv } else { Write-Host "Python 3.9 or newer is needed on the runner"; exit 1 }
     - .venv\Scripts\python -m pip install -q -r requirements.txt pytest
     - .venv\Scripts\python -m pytest -q
+
+# ---- Packages and the release, tags only --------------------------------
+
+build:macos:
+  tags: [macos]
+  stage: build
+  needs: ["test:macos"]
+  rules:
+    - if: $CI_COMMIT_TAG =~ /^v/
+  script:
+    - |
+      VERSION=$(/usr/libexec/PlistBuddy -c "Print CFBundleShortVersionString" native/app/Info.plist)
+      case "$CI_COMMIT_TAG" in
+        "v$VERSION"|"v$VERSION"-*) ;;
+        *) echo "Tag $CI_COMMIT_TAG doesn't match version $VERSION in native/app/Info.plist"; exit 1 ;;
+      esac
+    - make -C native clean
+    - make -C native dist
+    - |
+      DMG="native/build/dist/FrameForty-$VERSION.dmg"
+      curl --fail-with-body --silent --show-error --header "JOB-TOKEN: $CI_JOB_TOKEN" \
+        --upload-file "$DMG" "$PACKAGE_URL/${CI_COMMIT_TAG#v}/FrameForty-$VERSION.dmg"
+  artifacts:
+    paths: [native/build/dist/*.dmg]
+    expire_in: 1 week
+
+build:windows:
+  tags: [windows]
+  stage: build
+  needs: ["test:windows"]
+  rules:
+    - if: $CI_COMMIT_TAG =~ /^v/
+  script:
+    - |
+      $version = [regex]::Match((Get-Content native\windows\app\AssemblyInfo.cs -Raw), 'AssemblyInformationalVersion\("([0-9.]+)"\)').Groups[1].Value
+      if ($env:CI_COMMIT_TAG -ne "v$version" -and -not $env:CI_COMMIT_TAG.StartsWith("v$version-")) {
+        Write-Host "Tag $env:CI_COMMIT_TAG doesn't match version $version in native\windows\app\AssemblyInfo.cs"
+        exit 1
+      }
+    - if (Test-Path native\build\windows) { Remove-Item -Recurse -Force native\build\windows }
+    - '& .\native\windows\build.cmd installer'
+    - |
+      $msi = "native\build\windows\installer\FrameForty-$version.msi"
+      if (-not (Test-Path $msi)) { Write-Host "$msi wasn't built"; exit 1 }
+      curl.exe --fail-with-body --silent --show-error --header "JOB-TOKEN: $env:CI_JOB_TOKEN" `
+        --upload-file $msi "$env:PACKAGE_URL/$($env:CI_COMMIT_TAG.Substring(1))/FrameForty-$version.msi"
+      if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+  artifacts:
+    paths: [native/build/windows/installer/*.msi]
+    expire_in: 1 week
+
+release:
+  tags: [macos]
+  stage: release
+  needs: ["build:macos", "build:windows"]
+  rules:
+    - if: $CI_COMMIT_TAG =~ /^v/
+  script:
+    - |
+      VERSION=$(/usr/libexec/PlistBuddy -c "Print CFBundleShortVersionString" native/app/Info.plist)
+      export VERSION PKG="$PACKAGE_URL/${CI_COMMIT_TAG#v}"
+      python3 -c '
+      import json, os
+      e = os.environ
+      v, pkg, tag = e["VERSION"], e["PKG"], e["CI_COMMIT_TAG"]
+      notes = e.get("CI_COMMIT_TAG_MESSAGE", "").strip() or "FrameForty " + tag[1:]
+      files = [("FrameForty-%s.dmg" % v, "macOS (Apple Silicon)"),
+               ("FrameForty-%s.msi" % v, "Windows 10 and 11 (x64)")]
+      print(json.dumps({
+          "tag_name": tag, "name": "FrameForty " + tag[1:], "description": notes,
+          "assets": {"links": [{"name": "%s: %s" % (label, f), "url": "%s/%s" % (pkg, f),
+                                "direct_asset_path": "/" + f, "link_type": "package"}
+                               for f, label in files]}}))' > release.json
+      curl --fail-with-body --silent --show-error --header "JOB-TOKEN: $CI_JOB_TOKEN" \
+        --header "Content-Type: application/json" --data @release.json \
+        "$CI_API_V4_URL/projects/$CI_PROJECT_ID/releases"
