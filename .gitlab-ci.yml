@@ -2,12 +2,14 @@
 #   macos    macOS on Apple Silicon, shell executor (Command Line Tools, Homebrew python3)
 #   windows  Windows 11 x64, shell executor (PowerShell), with Visual Studio 2022 Build Tools
 #            ("Desktop development with C++" and ".NET desktop build tools") and Python 3.9+
+#   linux    Docker executor; the jobs install what they need into ubuntu:24.04 (GTK 4.14),
+#            so the .deb runs on Ubuntu 24.04 and newer
 #
 # Every push: each test job builds the native engine, CLI, engine tests and app, runs the
 # engine tests, then the pytest suite, whose native-against-Python comparisons use the build.
 #
-# A tag vVERSION (or vVERSION-SUFFIX, such as v0.6.0-rc1) also builds the disk image and
-# the MSI, uploads them to the project's package registry (generic package "frameforty",
+# A tag vVERSION (or vVERSION-SUFFIX, such as v0.6.0-rc1) also builds the disk image, the
+# MSI and the .deb, uploads them to the project's package registry (generic package "frameforty",
 # version = the tag without its v) and makes a GitLab release that links to them. VERSION
 # must be the version in native/app/Info.plist and native/windows/app/AssemblyInfo.cs; a
 # tag that doesn't match fails before anything is built. The tag's message, if it has one,
@@ -57,6 +59,29 @@ test:windows:
     - if (Get-Command py -ErrorAction SilentlyContinue) { py -3 -m venv .venv } elseif (Get-Command python -ErrorAction SilentlyContinue) { python -m venv .venv } else { Write-Host "Python 3.9 or newer is needed on the runner"; exit 1 }
     - .venv\Scripts\python -m pip install -q -r requirements.txt pytest
     - .venv\Scripts\python -m pytest -q
+
+test:linux:
+  extends: .linux
+  stage: test
+  needs: []
+  script:
+    - make -C native clean
+    - make -C native all test
+    - python3 -m venv .venv
+    - .venv/bin/pip install -q -r requirements.txt pytest
+    - .venv/bin/python -m pytest -q
+
+.linux:
+  tags: [linux]
+  image: ubuntu:24.04
+  variables:
+    DEBIAN_FRONTEND: noninteractive
+  cache:
+    key: linux-pip
+    paths: [.pip-cache/]
+  before_script:
+    - apt-get update -q
+    - apt-get install -y -q --no-install-recommends build-essential pkg-config libgtk-4-dev python3 python3-venv ca-certificates curl
 
 # ---- Packages and the release, tags only --------------------------------
 
@@ -108,10 +133,33 @@ build:windows:
     paths: [native/build/windows/installer/*.msi]
     expire_in: 1 week
 
+build:linux:
+  extends: .linux
+  stage: build
+  needs: ["test:linux"]
+  rules:
+    - if: $CI_COMMIT_TAG =~ /^v/
+  script:
+    - |
+      VERSION=$(sed -n 's:.*CFBundleShortVersionString</key><string>\(.*\)</string>.*:\1:p' native/app/Info.plist)
+      case "$CI_COMMIT_TAG" in
+        "v$VERSION"|"v$VERSION"-*) ;;
+        *) echo "Tag $CI_COMMIT_TAG doesn't match version $VERSION in native/app/Info.plist"; exit 1 ;;
+      esac
+    - make -C native clean
+    - make -C native deb
+    - |
+      DEB="native/build/dist/frameforty_${VERSION}_amd64.deb"
+      curl --fail-with-body --silent --show-error --header "JOB-TOKEN: $CI_JOB_TOKEN" \
+        --upload-file "$DEB" "$PACKAGE_URL/${CI_COMMIT_TAG#v}/frameforty_${VERSION}_amd64.deb"
+  artifacts:
+    paths: [native/build/dist/*.deb]
+    expire_in: 1 week
+
 release:
   tags: [macos]
   stage: release
-  needs: ["build:macos", "build:windows"]
+  needs: ["build:macos", "build:windows", "build:linux"]
   rules:
     - if: $CI_COMMIT_TAG =~ /^v/
   script:
@@ -124,7 +172,8 @@ release:
       v, pkg, tag = e["VERSION"], e["PKG"], e["CI_COMMIT_TAG"]
       notes = e.get("CI_COMMIT_TAG_MESSAGE", "").strip() or "FrameForty " + tag[1:]
       files = [("FrameForty-%s.dmg" % v, "macOS (Apple Silicon)"),
-               ("FrameForty-%s.msi" % v, "Windows 10 and 11 (x64)")]
+               ("FrameForty-%s.msi" % v, "Windows 10 and 11 (x64)"),
+               ("frameforty_%s_amd64.deb" % v, "Linux: Ubuntu 24.04 or newer (x86-64)")]
       print(json.dumps({
           "tag_name": tag, "name": "FrameForty " + tag[1:], "description": notes,
           "assets": {"links": [{"name": "%s: %s" % (label, f), "url": "%s/%s" % (pkg, f),

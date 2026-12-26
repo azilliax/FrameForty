@@ -38,11 +38,12 @@ set "OUT=build\windows"
 if not exist "%OUT%\obj" mkdir "%OUT%\obj"
 set CXXFLAGS=/nologo /std:c++17 /O2 /EHsc /W3 /MT /utf-8 /permissive- /DNOMINMAX /DWIN32_LEAN_AND_MEAN /D_CRT_SECURE_NO_WARNINGS
 
-rem The engine: every engine\*.cpp but the macOS files (obj\ holds only engine objects:
+rem The engine: every engine\*.cpp but the macOS and Linux files (obj\ holds only engine objects:
 rem they all go into the library and the DLL).
 set "SRC="
 for %%f in (engine\*.cpp) do (
-  if /i not "%%~nf"=="usb_macos" if /i not "%%~nf"=="awake_macos" set "SRC=!SRC! %%f"
+  set "NAME=%%~nf"
+  if /i not "!NAME:~-6!"=="_macos" if /i not "!NAME:~-6!"=="_linux" set "SRC=!SRC! %%f"
 )
 echo Compiling the engine...
 cl /c %CXXFLAGS% /DCS_BUILD_DLL /Fo"%OUT%\obj\\" %SRC%

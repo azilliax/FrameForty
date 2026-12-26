@@ -255,7 +255,7 @@ int cs_driver_remove(char* message, int message_len) {
     return rc;
 }
 
-#else  // macOS: the scanner needs no driver
+#else  // macOS and Linux: the scanner needs no driver
 
 int cs_driver_status(char* text, int text_len) {
     copy(text, text_len, "No driver needed on this system.");

@@ -8,6 +8,7 @@ build/
 *.tif
 *.tiff
 *.png
+!native/linux/icon-*.png
 *.log
 .DS_Store
 native/build/

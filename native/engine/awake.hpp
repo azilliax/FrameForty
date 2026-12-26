@@ -19,6 +19,7 @@ public:
 private:
     [[maybe_unused]] unsigned id_ = 0;         // macOS assertion
     [[maybe_unused]] void* handle_ = nullptr;  // Windows power request
+    [[maybe_unused]] int fd_ = -1;             // Linux: pipe to the inhibitor process (id_)
     bool held_ = false;
 };
 
