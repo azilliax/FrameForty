@@ -1,0 +1,51 @@
+# FrameForty CI: build and test on macOS and Windows (no packaging yet).
+# The runners are self-hosted and shared with personal/shotferry:
+#   macos    macOS on Apple Silicon, shell executor (Command Line Tools, Homebrew python3)
+#   windows  Windows 11 x64, shell executor (PowerShell). Needs Visual Studio 2022 Build Tools
+#            with "Desktop development with C++" and ".NET desktop build tools", and
+#            Python 3.9 or newer (the py launcher or python on PATH).
+#
+# Each job builds the native engine, CLI, engine tests and app, runs the engine tests,
+# then runs the pytest suite, whose native-against-Python comparisons use the build.
+
+workflow:
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+    - if: $CI_COMMIT_BRANCH && $CI_OPEN_MERGE_REQUESTS
+      when: never
+    - if: $CI_COMMIT_BRANCH
+    - if: $CI_COMMIT_TAG
+
+stages: [test]
+
+variables:
+  PIP_CACHE_DIR: $CI_PROJECT_DIR/.pip-cache
+  PIP_DISABLE_PIP_VERSION_CHECK: "1"
+
+test:macos:
+  tags: [macos]
+  stage: test
+  needs: []
+  cache:
+    key: macos-pip
+    paths: [.pip-cache/]
+  script:
+    - make -C native clean
+    - make -C native all test
+    - python3 -m venv .venv
+    - .venv/bin/pip install -q -r requirements.txt pytest
+    - .venv/bin/python -m pytest -q
+
+test:windows:
+  tags: [windows]
+  stage: test
+  needs: []
+  cache:
+    key: windows-pip
+    paths: [.pip-cache/]
+  script:
+    - if (Test-Path native\build\windows) { Remove-Item -Recurse -Force native\build\windows }
+    - '& .\native\windows\build.cmd test'
+    - if (Get-Command py -ErrorAction SilentlyContinue) { py -3 -m venv .venv } elseif (Get-Command python -ErrorAction SilentlyContinue) { python -m venv .venv } else { Write-Host "Python 3.9 or newer is needed on the runner"; exit 1 }
+    - .venv\Scripts\python -m pip install -q -r requirements.txt pytest
+    - .venv\Scripts\python -m pytest -q
