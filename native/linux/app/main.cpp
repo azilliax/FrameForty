@@ -30,7 +30,7 @@ EMBED(frameforty_icon_png, "linux/icon-128.png");
 namespace {
 
 const char* APP_ID = "local.frameforty.app";
-const int DPIS[] = {0, 1450, 967, 725, 580, 483, 414, 362, 322, 290};  // 0: 2900, full
+const int DPIS[] = {0, 1450, 966, 725, 580, 483, 414, 362, 322, 290};  // 0: 2900, full
 const int ROTATIONS[] = {0, 90, 180, 270};
 const char* EXPOSURES[] = {"−2 stops (darker)", "−1½ stops", "−1 stop", "−½ stop", "Auto (metered)",
                            "+½ stop", "+1 stop", "+1½ stops", "+2 stops (brighter)", nullptr};
@@ -457,7 +457,7 @@ GtkWidget* sidebar() {
         add(films, b);
     }
     add(s, films);
-    const char* dpis[] = {"2900 dpi (full)", "1450 dpi", "967 dpi", "725 dpi", "580 dpi", "483 dpi",
+    const char* dpis[] = {"2900 dpi (full)", "1450 dpi", "966 dpi", "725 dpi", "580 dpi", "483 dpi",
                           "414 dpi", "362 dpi", "322 dpi", "290 dpi", nullptr};
     add(s, row("Resolution", choice(dpis, 0, [](guint i) { ui.model->dpi = DPIS[i]; })));
     const char* turns[] = {"None", "90° right", "180°", "90° left", nullptr};

@@ -72,7 +72,7 @@ final class ScannerModel: ObservableObject {
 
     private var job: JobContext?
     private var checkWhenIdle = false  // look at the scanner again once the running job has ended
-    let dpis = [2900, 1450, 967, 725, 580, 483, 414, 362, 322, 290]
+    let dpis = [2900, 1450, 966, 725, 580, 483, 414, 362, 322, 290]
 
     init() {
         let saved = UserDefaults.standard.string(forKey: "folder")
