@@ -28,7 +28,7 @@ from urllib.parse import parse_qs, urlparse
 NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$")
 SHOW_EXT = (".png", ".jpg", ".jpeg")
 LIST_EXT = (".tif", ".tiff", ".png", ".jpg", ".jpeg")
-DPIS = (2900, 1450, 967, 725, 580, 483, 414, 362, 322, 290)
+DPIS = (2900, 1450, 966, 725, 580, 483, 414, 362, 322, 290)
 
 
 class Job:

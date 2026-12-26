@@ -86,7 +86,7 @@ namespace FrameForty
         FilmChoice film = FilmChoice.Auto;
         public FilmChoice Film { get { return film; } set { SetField(ref film, value); } }
 
-        public List<Choice> Resolutions { get; } = new[] { 2900, 1450, 967, 725, 580, 483, 414, 362, 322, 290 }
+        public List<Choice> Resolutions { get; } = new[] { 2900, 1450, 966, 725, 580, 483, 414, 362, 322, 290 }
             .Select(d => new Choice { Value = d == 2900 ? 0 : d, Label = d == 2900 ? "2900 dpi (full)" : d + " dpi" })
             .ToList();
         int dpi;
