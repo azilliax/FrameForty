@@ -23,6 +23,7 @@ License: GPL-2.0-only (on Debian systems: /usr/share/common-licenses/GPL-2).
 The protocol layer is derived from SANE's coolscan3.c, (c) 2007-08 Tower Technologies /
 Alessandro Zummo, based on coolscan2.c by Andras Major, Ariel Garcia and Giuseppe Sacco.
 END
+# dpkg-shlibdeps needs a debian/control to run in; this minimal one is used for nothing else.
 printf 'Source: frameforty\n\nPackage: frameforty\nArchitecture: any\n' > "$work/debian/control"
 depends=$(cd "$work" && dpkg-shlibdeps -O debian/frameforty/usr/bin/* | sed -n 's/^shlibs:Depends=//p')
 mkdir -p "$root/DEBIAN"
@@ -38,6 +39,9 @@ Priority: optional
 Description: film scanning for the Nikon Coolscan IV ED (LS-40)
  Scans slides (MA-20) and film strips (SA-21) over USB, with infrared dust removal,
  colour and fade correction, and colour and black-and-white negative conversion.
+ .
+ The Coolscan V ED (LS-50) and Super Coolscan 5000 ED (LS-5000) should also work
+ (slides, MA-21), but haven't been tested yet.
  .
  Includes the coolscan-native command.
 END

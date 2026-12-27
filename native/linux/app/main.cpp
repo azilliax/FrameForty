@@ -757,7 +757,7 @@ void on_startup(GtkApplication* app, gpointer) {
 //   COOLSCAN_SNAPSHOT_SIMULATE 1: the simulated scanner; "strip": with the SA-21 strip
 //   COOLSCAN_SNAPSHOT_FOLDER   scans go here instead of the saved folder
 //   COOLSCAN_SNAPSHOT_DPI      the Resolution step 2900 / this dpi, rounded down (2900, the
-//                              LS-40's maximum: it's set before the scanner is checked)
+//                              LS-40's maximum: it's set before the scanner is checked), 1 to 10
 //   COOLSCAN_SNAPSHOT_RUN      preview, scan, load, eject, batch (for COOLSCAN_SNAPSHOT_BATCH_SECONDS, default
 //                              10) or close (scan, then close the window during it)
 // None of these change the saved settings. Alerts go to the log instead.
@@ -826,7 +826,7 @@ void on_activate(GtkApplication* app, gpointer) {
     if (snapshotting()) {
         const char *sim = env("_SIMULATE"), *folder = env("_FOLDER");
         ui.model->use_for_session(sim != nullptr, sim && std::string(sim) == "strip", folder ? folder : "");
-        if (env("_DPI")) ui.model->step = std::max(1, ui.model->max_dpi / std::max(1, std::atoi(env("_DPI"))));
+        if (env("_DPI")) ui.model->step = std::clamp(ui.model->max_dpi / std::max(1, std::atoi(env("_DPI"))), 1, 10);
     }
     ui.window = gtk_application_window_new(app);
     gtk_window_set_title(GTK_WINDOW(ui.window), "FrameForty");

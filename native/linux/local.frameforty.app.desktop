@@ -1,3 +1,4 @@
+# FrameForty's entry in the desktop's applications menu, installed by package-deb.sh.
 [Desktop Entry]
 Type=Application
 Name=FrameForty
@@ -6,5 +7,5 @@ Comment=Scan slides and film strips with a Nikon Coolscan IV ED (LS-40)
 Exec=frameforty
 Icon=local.frameforty.app
 Categories=Graphics;Scanning;Photography;GTK;
-Keywords=scan;film;slide;negative;Nikon;Coolscan;LS-40;
+Keywords=scan;film;slide;negative;Nikon;Coolscan;LS-40;LS-50;LS-5000;
 StartupNotify=true
