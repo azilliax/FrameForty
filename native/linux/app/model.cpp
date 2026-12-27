@@ -411,9 +411,13 @@ void Model::start_batch() {
     batch_count = 0;
     run("Batch Scan",
         [this, conn, params, f = folder, n = clean_name(name)](const std::shared_ptr<Job>& job) {
-            cs_keep_awake(1);  // between scans too: a batch can wait a long time for the next slide
+            // Kept awake between scans too: a batch can wait a long time for the next slide.
+            // Let go by the guard's destructor, so also if batch_loop throws.
+            struct Awake {
+                Awake() { cs_keep_awake(1); }
+                ~Awake() { cs_keep_awake(0); }
+            } awake;
             batch_loop(job, conn, params, f, n);
-            cs_keep_awake(0);
         },
         [this] {
             append(CS_INFO, "Batch scanning stopped: " + std::to_string(batch_count) + " slide(s) scanned.");
