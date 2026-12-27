@@ -44,6 +44,8 @@ OpenOptions opts(const cs_connection* c) {
             o.sim.strip = StripModel{};
         }
         if (c->sim_slide_feed) o.sim.film = feed_film();
+        // For trying the apps with another model (slides only): LS-40 (default), LS-50, LS-5000.
+        if (const char* m = std::getenv("COOLSCAN_SIM_MODEL"); m && *m) o.sim.model = m;
     }
     return o;
 }

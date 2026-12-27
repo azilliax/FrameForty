@@ -55,9 +55,11 @@ std::string with_sense(const std::string& msg, const std::optional<Sense>& s) {
 CoolscanError::CoolscanError(const std::string& msg, std::optional<Sense> s)
     : std::runtime_error(with_sense(msg, s)), sense(s) {}
 
-const char* adapter_description(const std::string& name) {
+const char* adapter_description(const std::string& name, const std::string& model) {
     // Names from INQUIRY VPD page 0x01. Verified on a real LS-40 (2026-12-11): "Mount"
-    // (MA-20) and "6Strip" (SA-21). The others come from the Nikon-Coolscan-RE notes.
+    // (MA-20) and "6Strip" (SA-21). The others come from the Nikon-Coolscan-RE notes, which
+    // find the same names in the LS-50's firmware. Its slide mount adapter is the MA-21.
+    if (name == "Mount" && model != "LS40" && model != "LS4000") return "MA-21 slide mount adapter";
     static const std::pair<const char*, const char*> a[] = {
         {"Mount", "MA-20 slide mount adapter"},  {"6Strip", "SA-21 strip film adapter"},
         {"Strip", "strip film adapter (untested)"}, {"240", "IA-20 APS adapter (untested)"},
@@ -70,7 +72,7 @@ const char* adapter_description(const std::string& name) {
 
 std::string DeviceInfo::adapter_desc() const {
     if (adapter.empty()) return "none or unknown";
-    const char* d = adapter_description(adapter);
+    const char* d = adapter_description(adapter, model);
     return d ? d : "unknown adapter '" + adapter + "'";
 }
 

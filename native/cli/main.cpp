@@ -46,7 +46,7 @@ const char* USAGE =
     "usage: coolscan-native COMMAND [options]\n"
     "commands: devices, probe, watch, preview, scan, strip, process, eject, load, reset,\n"
     "          driver status|install|remove (Windows: the scanner's WinUSB driver; administrator)\n"
-    "common: --simulate [--sim-frames N] [--sim-no-film] [--sim-brightness X], -v, --trace,\n"
+    "common: --simulate [--sim-model LS-40|LS-50|LS-5000] [--sim-frames N] [--sim-no-film] [--sim-brightness X], -v, --trace,\n"
     "        --read-kb KB, --frame-offset UNITS\n"
     "preview/scan: -o FILE, --dpi N, --frame N, --frame-shift MM, --negative | --positive,\n"
     "        --autofocus | --no-autofocus, --focus N, --exposure R G B, --no-meter, --rotate 0|90|180|270,\n"
@@ -60,7 +60,7 @@ const char* USAGE =
 
 // Options that take a value.
 const char* VALUED[] = {"-o", "--out", "--dpi", "--frame", "--frame-shift", "--focus", "--rotate", "--read-kb",
-                        "--frame-offset", "--sim-frames", "--sim-brightness", "--depth", "--samples",
+                        "--frame-offset", "--sim-model", "--sim-frames", "--sim-brightness", "--depth", "--samples",
                         "--ir", "--sensitivity", "--strength", "--saturation", "--pictures", "--survey-dpi",
                         "--margin", "--sim-strip-opts", "--exposure-ev", "--count", "--interval"};
 
@@ -95,6 +95,7 @@ OpenOptions open_options(const Args& a) {
     OpenOptions o;
     o.simulate = a.has("--simulate");
     o.sim.film = !a.has("--sim-no-film");
+    o.sim.model = a.get("--sim-model", "LS-40");
     o.sim.n_frames = std::atoi(a.get("--sim-frames", "1").c_str());
     o.sim.brightness = std::atof(a.get("--sim-brightness", "1.6").c_str());
     if (a.has("--sim-strip") || a.has("--sim-strip-opts")) {

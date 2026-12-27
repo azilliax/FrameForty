@@ -206,12 +206,18 @@ void Model::failed(int rc, const std::string& message) {
 }
 
 // One short line, e.g. "LS-40 ED · SA-21 strip · film loaded"; firmware and focus go to the log.
+std::string Model::mount_adapter_for(const std::string& scanner) {
+    return scanner.empty() || scanner.find("LS-40") != std::string::npos ? "MA-20" : "MA-21";
+}
+
 void Model::set_status(const cs_status& s) {
     std::string scanner = s.scanner, name = s.adapter_name;
+    if (s.max_dpi > 0) max_dpi = s.max_dpi;
+    mount_adapter = mount_adapter_for(scanner);
     append(CS_INFO, scanner + ", firmware " + s.firmware + "; " + s.adapter +
                         (s.focus >= 0 ? "; focus " + std::to_string(s.focus) : ""));
     if (g_str_has_prefix(scanner.c_str(), "Nikon ")) scanner = scanner.substr(6);
-    std::string adapter = name == "Mount" ? "MA-20 slides" : name == "6Strip" ? "SA-21 strip"
+    std::string adapter = name == "Mount" ? mount_adapter + " slides" : name == "6Strip" ? "SA-21 strip"
                           : name.empty() ? "no adapter" : s.adapter;
     status_text = scanner + " · " + adapter + " · " + (s.film_loaded ? "film loaded" : "no film");
     adapter_name = name;
@@ -254,7 +260,7 @@ void Model::simple(const std::string& title, int (*call)(const cs_connection*, c
 ScanParams Model::scan_params(bool preview) const {
     ScanParams p;
     p.preview = preview;
-    p.dpi = preview ? 0 : dpi;
+    p.dpi = preview || step <= 1 ? 0 : max_dpi / step;
     p.film = preview && film < 0 ? 0 : film;
     p.rotate = rotate;
     p.dust = dust && !preview;
@@ -362,7 +368,7 @@ void Model::set_batch(bool on) {
 }
 
 // Watches the scanner and scans each slide put in, with the settings as they are now, until
-// stopped. Only with the MA-20: checked before starting, on every poll and in every scan. A
+// stopped. Only with the slide mount adapter: checked before starting, on every poll and in every scan. A
 // slide already in is scanned at once; after each scan the slide must be taken out before the
 // next one counts, so none is scanned twice.
 void Model::start_batch() {
@@ -413,10 +419,11 @@ void Model::batch_loop(const std::shared_ptr<Job>& job, cs_connection conn, Scan
     if (std::string(st.adapter_name) != "Mount") {
         std::string has = st.adapter_name[0] ? std::string("the ") + st.adapter : "no adapter";
         on_main([this, has] {
+            const std::string& mount = mount_adapter;  // set_status above has run: on_main keeps order
             if (error)
                 error("Batch Scanning Needs the Slide Adapter",
-                      "Batch scanning works only with the MA-20 slide mount adapter, and the scanner has " + has +
-                          ". Put in the MA-20, press Check, then turn on batch scanning again.");
+                      "Batch scanning works only with the " + mount + " slide mount adapter, and the scanner has " +
+                          has + ". Put in the " + mount + ", press Check, then turn on batch scanning again.");
         });
         return;
     }
@@ -451,7 +458,7 @@ void Model::batch_loop(const std::shared_ptr<Job>& job, cs_connection conn, Scan
         if (!now.empty() && now != "Mount") {
             on_main([this] {
                 if (error) error("Batch Scanning Stopped",
-                                 "The slide mount adapter (MA-20) was taken out, so batch scanning stopped.");
+                                 "The slide mount adapter (" + mount_adapter + ") was taken out, so batch scanning stopped.");
             });
             return;
         }

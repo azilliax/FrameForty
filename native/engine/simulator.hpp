@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: GPL-2.0-only
-// A simulated LS-40 that speaks the USB framing, for testing without hardware. A port of
+// A simulated Coolscan that speaks the USB framing, for testing without hardware. A port of
 // coolscan/simulator.py: strict (an out-of-sequence transfer throws), and its synthetic
 // slide and strip are the same as the Python ones, so the two engines can be compared.
+// It's an LS-40 unless SimOptions::model says otherwise; the LS-50 and LS-5000 are for
+// testing that nothing assumes an LS-40, with slides only (see SimModel).
 #pragma once
 
 #include <array>
@@ -65,7 +67,18 @@ private:
     mutable int gh_ = 0, gw_ = 0;
 };
 
+// What the simulator reports as the scanner. The LS-40's values are a real one's (firmware
+// 1.05). The LS-50's and LS-5000's are Nikon's specifications (4000 dpi; 14- and 16-bit
+// A/D converters), with the LS-40's frame scaled to 4000 dpi: no real one has been tried.
+struct SimModel {
+    const char* name;     // "LS-40", "LS-50", "LS-5000"
+    const char* product;  // INQUIRY product field, as SANE's coolscan3 matches it
+    int res_max, res_min, boundary_x, boundary_y, maxbits;
+};
+const SimModel* sim_model(const std::string& name);  // nullptr if unknown
+
 struct SimOptions {
+    std::string model = "LS-40";      // see SimModel; only the LS-40 takes the SA-21 (strip)
     bool film = true;
     int n_frames = 1;
     int busy_polls = 2;
@@ -78,11 +91,9 @@ struct SimOptions {
     std::optional<StripModel> strip;  // physical strip in the SA-21 (overrides film_frames)
 };
 
-class SimulatedLS40 : public Transport {
+class SimulatedScanner : public Transport {
 public:
-    static constexpr int RES_MAX = 2900, RES_MIN = 145, BOUNDARY_X = 2900, BOUNDARY_Y = 4250, MAXBITS = 12;
-
-    explicit SimulatedLS40(SimOptions o = {});
+    explicit SimulatedScanner(SimOptions o = {});
     void write(const Bytes& data) override;
     Bytes read(size_t size) override;
 
@@ -108,6 +119,7 @@ private:
     void ok() { sense_ = {0, 0, 0, 0}; }
 
     SimOptions o_;
+    const SimModel& m_;  // after o_: made from it
     std::vector<std::array<int, 4>> tur_queue_;
     bool scan_failed_ = false;
     int nofilm_info_ = 0;

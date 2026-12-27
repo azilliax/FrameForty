@@ -38,7 +38,8 @@ struct NoFilmError : CoolscanError {
     using CoolscanError::CoolscanError;
 };
 
-const char* adapter_description(const std::string& name);  // nullptr if unknown
+// For the scanner `model` (info.model: "LS40", "LS50" ...); nullptr if unknown.
+const char* adapter_description(const std::string& name, const std::string& model);
 
 struct DeviceInfo {
     std::string vendor, product, revision, model = "unknown";

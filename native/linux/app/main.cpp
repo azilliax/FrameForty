@@ -5,10 +5,12 @@
 #include <glib/gstdio.h>
 #include <gtk/gtk.h>
 
+#include <algorithm>
 #include <clocale>
 #include <csignal>
 #include <cstdlib>
 #include <string>
+#include <vector>
 
 #include "model.hpp"
 #include "pictures.hpp"
@@ -30,7 +32,6 @@ EMBED(frameforty_icon_png, "linux/icon-128.png");
 namespace {
 
 const char* APP_ID = "local.frameforty.app";
-const int DPIS[] = {0, 1450, 966, 725, 580, 483, 414, 362, 322, 290};  // 0: 2900, full
 const int ROTATIONS[] = {0, 90, 180, 270};
 const char* EXPOSURES[] = {"−2 stops (darker)", "−1½ stops", "−1 stop", "−½ stop", "Auto (metered)",
                            "+½ stop", "+1 stop", "+1½ stops", "+2 stops (brighter)", nullptr};
@@ -55,6 +56,8 @@ struct Ui {
     GtkWidget *folder, *change_folder, *picture, *caption, *empty;
     GtkWidget *recent, *recent_box;
     GtkWidget *batch, *progress, *spinner, *stage, *cancel;
+    GtkWidget* resolution;
+    int resolution_max = 0;  // the maximum the Resolution labels were made for
     GtkWidget *log_view, *log_scroll;
     bool show_recent = false, show_log = false;
     std::string picture_key;  // path and time of the picture in the viewer
@@ -122,8 +125,24 @@ std::string display_name(const std::string& path) {
 // ------------------------------------------------------------------ showing the model
 
 // Everything but the pictures and the log. Called after any change.
+// The Resolution labels for the scanner's maximum; the chosen step stays.
+void label_resolutions(int max) {
+    ui.resolution_max = max;
+    int step = ui.model->step;
+    GListModel* list = gtk_drop_down_get_model(GTK_DROP_DOWN(ui.resolution));
+    std::vector<std::string> labels;
+    std::vector<const char*> texts;
+    for (int n = 1; n <= 10; n++)
+        labels.push_back(std::to_string(max / n) + (n == 1 ? " dpi (full)" : " dpi"));
+    for (auto& l : labels) texts.push_back(l.c_str());
+    texts.push_back(nullptr);
+    gtk_string_list_splice(GTK_STRING_LIST(list), 0, g_list_model_get_n_items(list), texts.data());
+    gtk_drop_down_set_selected(GTK_DROP_DOWN(ui.resolution), guint(step - 1));
+}
+
 void refresh() {
     const Model& m = *ui.model;
+    if (ui.resolution && m.max_dpi != ui.resolution_max) label_resolutions(m.max_dpi);
     gtk_label_set_text(GTK_LABEL(ui.status), m.status_text.c_str());
     gtk_widget_set_visible(ui.simulated, m.simulate);
     gtk_widget_set_sensitive(ui.settings, !m.batch);  // a batch keeps the settings it started with
@@ -457,9 +476,10 @@ GtkWidget* sidebar() {
         add(films, b);
     }
     add(s, films);
-    const char* dpis[] = {"2900 dpi (full)", "1450 dpi", "966 dpi", "725 dpi", "580 dpi", "483 dpi",
-                          "414 dpi", "362 dpi", "322 dpi", "290 dpi", nullptr};
-    add(s, row("Resolution", choice(dpis, 0, [](guint i) { ui.model->dpi = DPIS[i]; })));
+    // The scanner's maximum divided by 1 to 10 (item i: step i + 1); labelled in refresh().
+    const char* steps[] = {"", "", "", "", "", "", "", "", "", "", nullptr};
+    ui.resolution = choice(steps, guint(ui.model->step - 1), [](guint i) { ui.model->step = int(i) + 1; });
+    add(s, row("Resolution", ui.resolution));
     const char* turns[] = {"None", "90° right", "180°", "90° left", nullptr};
     add(s, row("Rotate", choice(turns, 0, [](guint i) { ui.model->rotate = ROTATIONS[i]; })));
     GtkWidget* dust = gtk_check_button_new_with_label("Remove dust and scratches");
@@ -778,7 +798,7 @@ void on_activate(GtkApplication* app, gpointer) {
     if (snapshotting()) {
         const char *sim = env("_SIMULATE"), *folder = env("_FOLDER");
         ui.model->use_for_session(sim != nullptr, sim && std::string(sim) == "strip", folder ? folder : "");
-        if (env("_DPI")) ui.model->dpi = std::atoi(env("_DPI"));
+        if (env("_DPI")) ui.model->step = std::max(1, ui.model->max_dpi / std::max(1, std::atoi(env("_DPI"))));
     }
     ui.window = gtk_application_window_new(app);
     gtk_window_set_title(GTK_WINDOW(ui.window), "FrameForty");

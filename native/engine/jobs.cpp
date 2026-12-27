@@ -308,7 +308,7 @@ JobResult run_scan(const OpenOptions& o, const ScanJob& j, const Progress& progr
     {
         auto cs = open_scanner(o);
         if (!j.require_adapter.empty() && cs->info.adapter != j.require_adapter) {
-            const char* want = adapter_description(j.require_adapter);
+            const char* want = adapter_description(j.require_adapter, cs->info.model);
             throw std::runtime_error(strf("this scan needs the %s, but the scanner has %s",
                                           want ? want : j.require_adapter.c_str(),
                                           cs->info.adapter.empty() ? "no adapter" : ("the " + cs->info.adapter_desc()).c_str()));

@@ -3,6 +3,8 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdio>
+#include <stdexcept>
 
 namespace cs {
 
@@ -20,11 +22,35 @@ uint32_t len24(const Bytes& c) { return uint32_t(c[6]) << 16 | uint32_t(c[7]) <<
 const uint32_t DEFAULT_EXPOSURE[4] = {0, 120000, 120000, 100000};
 }  // namespace
 
-SimulatedLS40::SimulatedLS40(SimOptions o) : o_(std::move(o)) {
-    if (o_.adapter.empty()) o_.adapter = (o_.n_frames > 1 || o_.strip) ? "6Strip" : "Mount";
+const SimModel* sim_model(const std::string& name) {
+    static const SimModel models[] = {
+        {"LS-40", "LS-40 ED", 2900, 145, 2900, 4250, 12},
+        {"LS-50", "LS-50 ED", 4000, 200, 4000, 5862, 14},
+        {"LS-5000", "LS-5000 ED", 4000, 200, 4000, 5862, 16},
+    };
+    for (auto& m : models)
+        if (name == m.name) return &m;
+    return nullptr;
 }
 
-void SimulatedLS40::write(const Bytes& data) {
+namespace {
+const SimModel& model_or_throw(const SimOptions& o) {
+    const SimModel* m = sim_model(o.model);
+    if (!m) throw std::invalid_argument("unknown simulated scanner '" + o.model + "' (LS-40, LS-50 or LS-5000)");
+    return *m;
+}
+}  // namespace
+
+SimulatedScanner::SimulatedScanner(SimOptions o) : o_(std::move(o)), m_(model_or_throw(o_)) {
+    if (o_.adapter.empty()) o_.adapter = (o_.n_frames > 1 || o_.strip) ? "6Strip" : "Mount";
+    // The SA-21's slots, overlaps and end-of-strip behaviour were measured on a real LS-40;
+    // nobody has measured them on the others, so the simulator doesn't make them up.
+    if (std::string(m_.name) != "LS-40" && (o_.adapter != "Mount" || o_.n_frames > 1 || o_.strip))
+        throw std::invalid_argument(std::string("the simulated ") + m_.name +
+                                    " takes slides only: the SA-21 is simulated on the LS-40 alone");
+}
+
+void SimulatedScanner::write(const Bytes& data) {
     if (state_ == St::Idle) {
         int op = data.empty() ? -1 : data[0];
         if (op < 0 || sim_cdb_len(op) != int(data.size())) throw SimulatorError("bad CDB " + hex(data));
@@ -49,7 +75,7 @@ void SimulatedLS40::write(const Bytes& data) {
     }
 }
 
-Bytes SimulatedLS40::read(size_t size) {
+Bytes SimulatedScanner::read(size_t size) {
     if (state_ == St::Phase) {
         if (size != 1) throw SimulatorError("phase read must be 1 byte");
         int p = phase_;
@@ -88,7 +114,7 @@ Bytes SimulatedLS40::read(size_t size) {
     throw SimulatorError(strf("unexpected read of %zu in state %d", size, int(state_)));
 }
 
-Bytes SimulatedLS40::execute(const Bytes& cdb, const Bytes& data) {
+Bytes SimulatedScanner::execute(const Bytes& cdb, const Bytes& data) {
     int op = cdb[0];
     ok();
     switch (op) {
@@ -112,13 +138,17 @@ Bytes SimulatedLS40::execute(const Bytes& cdb, const Bytes& data) {
             Bytes r(36, 0);
             auto put = [&](size_t at, const char* s) { std::copy(s, s + std::char_traits<char>::length(s), r.begin() + long(at)); };
             put(8, "Nikon   ");
-            put(16, "LS-40 ED        ");
+            {
+                char product[17];
+                std::snprintf(product, sizeof product, "%-16s", m_.product);
+                put(16, product);
+            }
             put(32, "1.02");
             r.resize(std::min<size_t>(36, cdb[4]));
             return r;
         }
         case 0x15:
-            if (data.size() != 20 || get16(&data[16]) != RES_MAX) throw SimulatorError("mode select: bad parameter list");
+            if (data.size() != 20 || int(get16(&data[16])) != m_.res_max) throw SimulatorError("mode select: bad parameter list");
             return {};
         case 0x16: reserved = true; return {};
         case 0x17: reserved = false; return {};
@@ -156,7 +186,7 @@ Bytes SimulatedLS40::execute(const Bytes& cdb, const Bytes& data) {
                 for (int k = 0; k < o_.n_frames; k++)
                     if (data[4 + 16 * size_t(k)] & 0x80) sense_ = {5, 0x26, 0x00, 0};  // negative start: 05-26-00
             } else if (dtc == 0x03) {
-                if (data.size() != 2u * (1u << MAXBITS)) throw SimulatorError("LUT size mismatch");
+                if (data.size() != 2u * (1u << m_.maxbits)) throw SimulatorError("LUT size mismatch");
             }
             return {};
         }
@@ -166,8 +196,8 @@ Bytes SimulatedLS40::execute(const Bytes& cdb, const Bytes& data) {
             Window w{int(get16(&data[10])), int(get16(&data[12])), int(get32(&data[14])), int(get32(&data[18])),
                      int(get32(&data[22])), int(get32(&data[26])), data[34], (data[48] >> 4) + 1, data[49] & 1,
                      data[50], get32(&data[54])};
-            if (w.depth != 8 && w.depth != MAXBITS) throw SimulatorError(strf("unsupported depth %d", w.depth));
-            if (w.x + w.w > BOUNDARY_X) throw SimulatorError("window exceeds boundary");
+            if (w.depth != 8 && w.depth != m_.maxbits) throw SimulatorError(strf("unsupported depth %d", w.depth));
+            if (w.x + w.w > m_.boundary_x) throw SimulatorError("window exceeds boundary");
             windows_[color] = w;
             if (color != 9 && w.kind == 0x01) exposure_[color] = w.exposure;
             return {};
@@ -193,9 +223,9 @@ Bytes SimulatedLS40::execute(const Bytes& cdb, const Bytes& data) {
                 return {};
             }
             // A window is placed and limited by the slot its start falls in.
-            int frame = w.y / BOUNDARY_Y + 1;
+            int frame = w.y / m_.boundary_y + 1;
             bool empty = o_.film_frames && frame > *o_.film_frames;
-            if (o_.strip) empty = o_.strip->window_start(frame, BOUNDARY_Y) >= o_.strip->film_end();
+            if (o_.strip) empty = o_.strip->window_start(frame, m_.boundary_y) >= o_.strip->film_end();
             if (empty && !o_.past_end_black) {
                 tur_queue_ = {{2, 0x04, 0x01, 0}, {6, 0x3F, 0x03, 0}, {2, 0x3A, 0x00, 0x04}};
                 scan_failed_ = true;
@@ -203,8 +233,8 @@ Bytes SimulatedLS40::execute(const Bytes& cdb, const Bytes& data) {
                 return {};
             }
             scan_failed_ = false;
-            int pitch = RES_MAX / w.resx;
-            scan_ = Scan{colors, w.w / pitch, w.h / pitch, w.depth, w.samples, 0, w.y, frame, RES_MAX / w.resy, empty};
+            int pitch = m_.res_max / w.resx;
+            scan_ = Scan{colors, w.w / pitch, w.h / pitch, w.depth, w.samples, 0, w.y, frame, m_.res_max / w.resy, empty};
             return {};
         }
         case 0x28:
@@ -220,7 +250,7 @@ Bytes SimulatedLS40::execute(const Bytes& cdb, const Bytes& data) {
     }
 }
 
-Bytes SimulatedLS40::inquiry_page(int page) const {
+Bytes SimulatedScanner::inquiry_page(int page) const {
     if (page == 0x00) {
         // Supported-page lists read from a real LS-40, firmware 1.05 (2026-12-11).
         static const std::vector<int> mount{0x00, 0x01, 0x40, 0x41, 0x50, 0x51, 0x60, 0x61, 0xC1, 0xD1, 0xE1, 0xF0, 0xF8, 0xFB, 0xFC};
@@ -242,17 +272,17 @@ Bytes SimulatedLS40::inquiry_page(int page) const {
     r[3] = uint8_t(r.size() - 4);
     auto w16 = [&](int o, uint32_t v) { r[size_t(o)] = uint8_t(v >> 8); r[size_t(o) + 1] = uint8_t(v); };
     auto w32 = [&](int o, uint32_t v) { w16(o, v >> 16); w16(o + 2, v & 0xFFFF); };
-    w16(18, RES_MAX); w16(20, RES_MAX); w16(22, RES_MIN);
-    w32(36, BOUNDARY_X);
-    w16(40, RES_MAX); w16(42, RES_MAX); w16(44, RES_MIN);
-    w32(58, BOUNDARY_Y);
+    w16(18, m_.res_max); w16(20, m_.res_max); w16(22, m_.res_min);
+    w32(36, m_.boundary_x);
+    w16(40, m_.res_max); w16(42, m_.res_max); w16(44, m_.res_min);
+    w32(58, m_.boundary_y);
     r[75] = uint8_t(o_.n_frames);
     w16(76, 0); w16(78, 1000);
-    r[82] = MAXBITS;
+    r[82] = m_.maxbits;
     return r;
 }
 
-Bytes SimulatedLS40::make_lines(size_t nbytes) {
+Bytes SimulatedScanner::make_lines(size_t nbytes) {
     Scan& s = *scan_;
     Bytes first = make_line();
     if (nbytes % first.size())
@@ -269,7 +299,7 @@ Bytes SimulatedLS40::make_lines(size_t nbytes) {
     return out;
 }
 
-Bytes SimulatedLS40::make_line() {
+Bytes SimulatedScanner::make_line() {
     Scan& s = *scan_;
     int W = s.width, depth = s.depth;
     int y = s.line++;
@@ -282,10 +312,10 @@ Bytes SimulatedLS40::make_line() {
     if (strip) {
         // Position inside this window's slot; past what the slot captures the real
         // scanner repeats the last line.
-        int local = s.y0 - (s.frame - 1) * BOUNDARY_Y + y * s.pitch_y;
-        local = std::min(local, BOUNDARY_Y + strip->slot_extra - 1);
-        pos = strip->window_start(s.frame, BOUNDARY_Y) + local;
-        falloff = 1.0 - strip->end_falloff * std::max(0, local - BOUNDARY_Y + 1);
+        int local = s.y0 - (s.frame - 1) * m_.boundary_y + y * s.pitch_y;
+        local = std::min(local, m_.boundary_y + strip->slot_extra - 1);
+        pos = strip->window_start(s.frame, m_.boundary_y) + local;
+        falloff = 1.0 - strip->end_falloff * std::max(0, local - m_.boundary_y + 1);
     }
     for (int c : s.colors) {
         std::vector<long> p(static_cast<size_t>(W), 0L);

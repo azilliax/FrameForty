@@ -48,7 +48,7 @@ public:
     bool simulate = false, simulate_strip = false, keep_raw = false;
     std::string name;
     int film = -1;                // -1 auto, 0 slide, 1 negative
-    int dpi = 0;                  // 0 = full resolution
+    int step = 1;                 // resolution: the scanner's maximum divided by this (1 = full)
     int rotate = 0;
     bool dust = true, color = true;
     int exposure_half_stops = 0;  // on top of the metered exposure; 0 = Auto. Not saved.
@@ -63,7 +63,13 @@ public:
     std::string stage;
     double fraction = -1;
     std::string status_text = "Press Check to find the scanner.";
-    std::string adapter_name;     // from the last check: "Mount" (MA-20), "6Strip" (SA-21)
+    std::string adapter_name;     // from the last check: "Mount" (slide mount adapter), "6Strip" (SA-21)
+    // The last scanner's, kept after it goes so the menus don't change under the user: its
+    // full resolution (the LS-40's until one has been found; the Resolution menu offers it
+    // divided by 1 to 10) and its slide mount adapter (MA-20 on the LS-40, else MA-21).
+    int max_dpi = 2900;
+    std::string mount_adapter = "MA-20";
+    static std::string mount_adapter_for(const std::string& scanner);
     std::deque<LogLine> log;
     std::string shown;            // the picture in the viewer, "" = none
     std::vector<std::string> files;  // recent pictures, newest first

@@ -18,7 +18,7 @@ Software to run the **Nikon Coolscan IV ED (LS-40)** film scanner on current com
 
 The apps share one C++ engine and do the same scanning and processing; they're 5–7 times faster at processing than the Python tools.
 
-- Used with one LS-40 (firmware 1.05). The command layer is ported from SANE's `coolscan3` driver, so the LS-50 and LS-5000 may work too, but they haven't been tried.
+- Used with one LS-40 (firmware 1.05). The command layer is ported from SANE's `coolscan3` driver, so the LS-50 and LS-5000 may work too, but they haven't been tried. The apps take the resolutions and the slide adapter's name (MA-21) from whichever scanner is connected, and the simulator can stand in for an LS-50 or LS-5000 with slides (`--sim-model LS-50`, or `COOLSCAN_SIM_MODEL=LS-50` for the apps' simulated scanner); strip scanning on them still needs measuring on a real one.
 - The macOS app isn't built for Intel Macs yet: the Intel build compiles but hasn't been run.
 - Neither app is signed with a developer certificate, so macOS and Windows warn the first time (see below).
 

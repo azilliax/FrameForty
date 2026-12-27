@@ -32,6 +32,15 @@ namespace FrameForty
         public string Label { get; set; }
     }
 
+    /// A Resolution menu item: Value is the step (the scanner's maximum divided by it), and
+    /// the label follows the scanner, so the items and the selection stay the same.
+    sealed class ResolutionChoice : Observable
+    {
+        public int Value { get; set; }
+        string label;
+        public string Label { get { return label; } set { SetField(ref label, value); } }
+    }
+
     sealed class FileItem : Observable
     {
         public string Path { get; set; }
@@ -86,11 +95,31 @@ namespace FrameForty
         FilmChoice film = FilmChoice.Auto;
         public FilmChoice Film { get { return film; } set { SetField(ref film, value); } }
 
-        public List<Choice> Resolutions { get; } = new[] { 2900, 1450, 966, 725, 580, 483, 414, 362, 322, 290 }
-            .Select(d => new Choice { Value = d == 2900 ? 0 : d, Label = d == 2900 ? "2900 dpi (full)" : d + " dpi" })
-            .ToList();
-        int dpi;
-        public int Dpi { get { return dpi; } set { SetField(ref dpi, value); } }
+        /// The last scanner's full resolution (the LS-40's until one has been found): the
+        /// Resolution menu offers it divided by 1 to 10, the steps the scanner can take.
+        int maxDpi = 2900;
+        public List<ResolutionChoice> Resolutions { get; } = Enumerable.Range(1, 10)
+            .Select(n => new ResolutionChoice { Value = n, Label = ResolutionLabel(2900, n) }).ToList();
+        static string ResolutionLabel(int max, int n) { return n == 1 ? max + " dpi (full)" : max / n + " dpi"; }
+        int step = 1;
+        public int Step { get { return step; } set { SetField(ref step, value); } }
+
+        /// The last scanner's slide mount adapter: MA-20 on the LS-40, MA-21 on the LS-50 and LS-5000.
+        string mountAdapter = "MA-20";
+        static string MountAdapter(string scanner)
+        {
+            return string.IsNullOrEmpty(scanner) || scanner.Contains("LS-40") ? "MA-20" : "MA-21";
+        }
+
+        /// After a check found the scanner: its resolutions and its slide mount adapter (kept
+        /// after it goes, so the menus don't change under the user).
+        void NoteScanner(Engine.Status s)
+        {
+            mountAdapter = MountAdapter(s.Scanner);
+            if (s.MaxDpi <= 0 || s.MaxDpi == maxDpi) return;
+            maxDpi = s.MaxDpi;
+            foreach (var r in Resolutions) r.Label = ResolutionLabel(maxDpi, r.Value);
+        }
 
         public List<Choice> Rotations { get; } = new List<Choice>
         {
@@ -163,7 +192,7 @@ namespace FrameForty
         }
         public bool NotBusy { get { return !busy; } }
 
-        /// Batch scanning (Scanner > Batch Scan Slides): each slide put in the MA-20 is scanned
+        /// Batch scanning (Scanner > Batch Scan Slides): each slide put in the slide mount adapter is scanned
         /// with the settings as they were when it started, which stay locked until it stops.
         bool batch;
         public bool Batch
@@ -185,7 +214,7 @@ namespace FrameForty
         public long BatchCount { get { return batchCount; } private set { if (SetField(ref batchCount, value)) Raise("BatchText"); } }
         public string BatchText { get { return "Batch · " + batchCount.ToString("N0", CultureInfo.CurrentCulture) + " scanned"; } }
 
-        /// The adapter the last check found ("Mount" = MA-20 slides), null if none.
+        /// The adapter the last check found ("Mount" = the slide mount adapter), null if none.
         string adapterName;
         void SetAdapter(string name)
         {
@@ -194,7 +223,7 @@ namespace FrameForty
             CommandManager.InvalidateRequerySuggested();
         }
 
-        /// Batch scanning is offered only when the last check found the MA-20 slide mount
+        /// Batch scanning is offered only when the last check found the slide mount
         /// adapter (it's checked again when it starts, on every poll and in every scan).
         public bool BatchAvailable { get { return adapterName == "Mount"; } }
 
@@ -510,7 +539,7 @@ namespace FrameForty
             return new Engine.ScanOptions
             {
                 Preview = preview,
-                Dpi = preview ? 0 : dpi,
+                Dpi = preview || step <= 1 ? 0 : maxDpi / step,
                 Film = preview && film == FilmChoice.Auto ? 0 : filmCode,
                 Rotate = rotate,
                 Infrared = dust && !preview,
@@ -533,7 +562,7 @@ namespace FrameForty
         }
 
         /// Watches the scanner and scans each slide put in, with the settings as they are now,
-        /// until stopped (Cancel or the menu item). Only with the MA-20 slide mount adapter: it
+        /// until stopped (Cancel or the menu item). Only with the slide mount adapter: it
         /// checks that before starting, on every poll and in every scan (the engine refuses a
         /// scan with any other adapter). A slide already in is scanned at once; after each scan
         /// the slide must be taken out before the next one counts, so none is scanned twice.
@@ -576,7 +605,7 @@ namespace FrameForty
                 while (!j.Cancelled && DateTime.UtcNow < end) System.Threading.Thread.Sleep(100);
             };
 
-            // The MA-20, and nothing else, before anything is scanned.
+            // The slide mount adapter, and nothing else, before anything is scanned.
             say("Checking the scanner");
             Engine.Status st;
             int rc = Engine.Check(conn, out st);
@@ -597,8 +626,9 @@ namespace FrameForty
             if (st.AdapterName != "Mount")
             {
                 string has = st.AdapterName.Length == 0 ? "no adapter" : "the " + st.Adapter;
-                onUi(() => ShowError("Batch scanning works only with the MA-20 slide mount adapter, and the scanner has "
-                                     + has + ". Put in the MA-20, press Check, then turn on batch scanning again.",
+                string mount = MountAdapter(st.Scanner);
+                onUi(() => ShowError("Batch scanning works only with the " + mount + " slide mount adapter, and the scanner has "
+                                     + has + ". Put in the " + mount + ", press Check, then turn on batch scanning again.",
                                      "Batch Scanning Needs the Slide Adapter"));
                 return;
             }
@@ -643,7 +673,7 @@ namespace FrameForty
                     // The poll's adapter name is a quick look; "" (unread) is left to the scan's own check.
                     if (adapter.Length > 0 && adapter != "Mount")
                     {
-                        onUi(() => ShowError("The slide mount adapter (MA-20) was taken out, so batch scanning stopped.",
+                        onUi(() => ShowError("The slide mount adapter (" + mountAdapter + ") was taken out, so batch scanning stopped.",
                                              "Batch Scanning Stopped"));
                         return;
                     }
@@ -864,13 +894,14 @@ namespace FrameForty
         /// to the log.
         string Describe(Engine.Status s)
         {
+            NoteScanner(s);
             string scanner = s.Scanner.Replace("Nikon ", "");
             Append(Engine.LOG_INFO, s.Scanner + ", firmware " + s.Firmware + "; " + s.Adapter
                    + (s.Focus >= 0 ? "; focus " + s.Focus : ""));
             string adapter;
             switch (s.AdapterName)
             {
-                case "Mount": adapter = "MA-20 slides"; break;
+                case "Mount": adapter = MountAdapter(s.Scanner) + " slides"; break;
                 case "6Strip": adapter = "SA-21 strip"; break;
                 case "": adapter = "no adapter"; break;
                 default: adapter = s.Adapter; break;

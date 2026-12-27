@@ -146,7 +146,7 @@
                                     </Grid.RowDefinitions>
                                     <Label Grid.Row="0" Content="_Resolution" Target="{Binding ElementName=Res}" Padding="0" VerticalAlignment="Center" />
                                     <ComboBox x:Name="Res" Grid.Row="0" Grid.Column="1" ItemsSource="{Binding Resolutions}"
-                                              DisplayMemberPath="Label" SelectedValuePath="Value" SelectedValue="{Binding Dpi}" Margin="0,0,0,6" />
+                                              DisplayMemberPath="Label" SelectedValuePath="Value" SelectedValue="{Binding Step}" Margin="0,0,0,6" />
                                     <Label Grid.Row="1" Content="R_otate" Target="{Binding ElementName=Rot}" Padding="0" VerticalAlignment="Center" />
                                     <ComboBox x:Name="Rot" Grid.Row="1" Grid.Column="1" ItemsSource="{Binding Rotations}"
                                               DisplayMemberPath="Label" SelectedValuePath="Value" SelectedValue="{Binding Rotate}" />

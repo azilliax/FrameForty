@@ -61,7 +61,7 @@ CS_API int cs_load(const cs_connection* c, char* error, int error_len);
 /* What's in the scanner, asked quickly: no reservation, nothing logged unless verbose.
  * For batch scanning, which calls it every second or so to see a slide put in. */
 typedef struct {
-    char adapter_name[32];  /* firmware name: "Mount" (MA-20 slides), "6Strip" (SA-21); "" unknown */
+    char adapter_name[32];  /* firmware name: "Mount" (slide mount adapter: MA-20, or MA-21 on the LS-50 / LS-5000), "6Strip" (SA-21); "" unknown */
     int film_loaded;
     char error[512];
 } cs_media;
@@ -90,7 +90,7 @@ typedef struct {
     double exposure_ev;   /* exposure adjustment in stops on top of the metered exposure (0 = as metered;
                              -3 ... +3); not used by a strip's survey */
     const char* out_path; /* .png for previews, .tif for scans */
-    int slides_only;      /* scans: 1 = refuse unless the MA-20 slide mount adapter is in (batch scanning) */
+    int slides_only;      /* scans: 1 = refuse unless the slide mount adapter ("Mount") is in (batch scanning) */
 } cs_scan_request;
 
 typedef struct {
