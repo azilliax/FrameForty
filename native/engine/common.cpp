@@ -5,6 +5,7 @@
 #include <cstdio>
 #include <cstring>
 #include <filesystem>
+#include <atomic>
 #include <mutex>
 #include <thread>
 
@@ -13,7 +14,7 @@ namespace cs {
 namespace {
 std::mutex g_log_mutex;
 LogSink g_sink;
-Level g_min = Level::Info;
+std::atomic<Level> g_min{Level::Info};  // read by every thread that logs, without the lock
 
 std::string vstrf(const char* fmt, va_list ap) {
     va_list ap2;

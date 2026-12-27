@@ -619,7 +619,7 @@ def make_parser() -> argparse.ArgumentParser:
     common.add_argument("--simulate", action="store_true", help="use the built-in simulated LS-40 (no hardware)")
     common.add_argument("--frame-offset", type=int, metavar="UNITS",
                         help="experimental: spacing of strip frame windows in scanner units "
-                             "(default from SANE: 4351 on the LS-40; the SA-21's slots look like 4332)")
+                             "(default: the slot size the SA-21 reports, 4332 on the LS-40)")
     common.add_argument("--sim-no-film", action="store_true", help=argparse.SUPPRESS)
     common.add_argument("--sim-frames", type=int, default=1, help=argparse.SUPPRESS)
     common.add_argument("--sim-brightness", type=float, default=1.6, help=argparse.SUPPRESS)
