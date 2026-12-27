@@ -16,6 +16,8 @@ rem Windows 10 or 11 (no Visual C++ Redistributable).
 setlocal enabledelayedexpansion
 cd /d "%~dp0\.."
 
+rem Outside a Developer Command Prompt: find the Build Tools with vswhere and set up the
+rem x64 compiler (vcvarsall).
 where cl >nul 2>nul
 if errorlevel 1 (
   set "VSWHERE=%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe"
@@ -45,6 +47,7 @@ for %%f in (engine\*.cpp) do (
   set "NAME=%%~nf"
   if /i not "!NAME:~-6!"=="_macos" if /i not "!NAME:~-6!"=="_linux" set "SRC=!SRC! %%f"
 )
+rem CS_BUILD_DLL: export capi.h's functions from the DLL.
 echo Compiling the engine...
 cl /c %CXXFLAGS% /DCS_BUILD_DLL /Fo"%OUT%\obj\\" %SRC%
 if errorlevel 1 exit /b 1
@@ -81,6 +84,7 @@ if errorlevel 1 exit /b 1
 copy /y "%OUT%\frameforty-engine.dll" "%OUT%\FrameForty\" >nul
 if errorlevel 1 exit /b 1
 
+rem What to do after the build: test, installer, or release (both).
 set "RUNTESTS="
 set "INSTALLER="
 for %%a in (%*) do (

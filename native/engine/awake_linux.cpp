@@ -24,6 +24,8 @@ namespace cs {
 
 KeepAwake::KeepAwake(const std::string& reason) {
     int p[2];
+    // O_CLOEXEC: the child gets only the read end (as stdin); were the write end inherited
+    // too, cat would never see the pipe close.
     if (::pipe2(p, O_CLOEXEC) != 0) return;
     posix_spawn_file_actions_t fa;
     posix_spawnattr_t at;

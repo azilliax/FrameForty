@@ -10,6 +10,8 @@ using System.Windows.Input;
 
 namespace FrameForty
 {
+    /// Base for bound objects: Raise announces a property change, SetField sets a field and
+    /// announces it if the value changed.
     abstract class Observable : INotifyPropertyChanged
     {
         public event PropertyChangedEventHandler PropertyChanged;
@@ -29,6 +31,8 @@ namespace FrameForty
         }
     }
 
+    /// A command from an action and an optional "can run" test, which WPF asks again whenever
+    /// it re-checks commands (CommandManager.RequerySuggested).
     sealed class Command : ICommand
     {
         readonly Action run;
@@ -72,6 +76,7 @@ namespace FrameForty
     }
 
     /// For radio buttons bound to one property: checked when the value equals the parameter.
+    /// Setting it back works only for FilmChoice, the one property it's used for.
     sealed class EqualsParameter : IValueConverter
     {
         public object Convert(object value, Type targetType, object parameter, CultureInfo culture)

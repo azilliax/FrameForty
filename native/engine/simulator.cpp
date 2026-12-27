@@ -9,6 +9,8 @@
 namespace cs {
 
 namespace {
+// Which commands have a data-in or data-out phase, and their CDB lengths, as on the real
+// scanner (for the commands the protocol layer sends).
 bool data_in_op(int op) { return op == 0x12 || op == 0x25 || op == 0x28 || op == 0xE1; }
 bool data_out_op(int op) { return op == 0x15 || op == 0x24 || op == 0x2A || op == 0xE0 || op == 0x1B; }
 int sim_cdb_len(int op) {
@@ -19,6 +21,8 @@ int sim_cdb_len(int op) {
     }
 }
 uint32_t len24(const Bytes& c) { return uint32_t(c[6]) << 16 | uint32_t(c[7]) << 8 | c[8]; }
+// By colour code (1 R, 2 G, 3 B; 10 ns units): the synthetic image is scaled by the window's
+// exposure over these, so a longer exposure gives a brighter picture.
 const uint32_t DEFAULT_EXPOSURE[4] = {0, 120000, 120000, 100000};
 }  // namespace
 
@@ -65,6 +69,7 @@ void SimulatedScanner::write(const Bytes& data) {
         else phase_ = 1;
         state_ = St::Phase;
     } else if (state_ == St::DataOut) {
+        // 6-byte CDBs give the data length in byte 4, 10-byte ones in bytes 6-8.
         size_t exp = (cdb_[0] == 0x15 || cdb_[0] == 0x1B) ? cdb_[4] : len24(cdb_);
         if (data.size() != exp)
             throw SimulatorError(strf("opcode 0x%02x: data-out %zu bytes, expected %zu", cdb_[0], data.size(), exp));
@@ -95,7 +100,7 @@ Bytes SimulatedScanner::read(size_t size) {
         size_t want = pending_in_.size() - pending_pos_, n;
         if (cdb_[0] == 0x28) {
             if (!(size > 0 && size <= want)) throw SimulatorError(strf("READ: host asked %zu bytes, %zu left", size, want));
-            n = std::min(size, o_.burst.value_or(size));
+            n = std::min(size, o_.burst.value_or(size));  // short reads, like the firmware's bursts
         } else {
             if (size != want)
                 throw SimulatorError(strf("opcode 0x%02x: host asked %zu bytes, expected %zu", cdb_[0], size, want));

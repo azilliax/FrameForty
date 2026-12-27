@@ -12,7 +12,7 @@ std::unique_ptr<Coolscan> connect_scanner(const OpenOptions& o) {
     double poll = 1.0;
     if (o.simulate) {
         t = std::make_unique<SimulatedScanner>(o.sim);
-        poll = 0.01;
+        poll = 0.01;  // the simulator is busy for a number of polls, not for a time
     } else {
         t = open_usb(30000, o.trace, o.quiet);
     }
@@ -33,6 +33,8 @@ std::unique_ptr<Coolscan> open_scanner(const OpenOptions& o) {
 
 namespace {
 
+// An 8-bit preview of the frame at exposure `rgb` and the scanner's lowest resolution, for
+// metering.
 Image quick_scan(Coolscan& cs, const ScanSettings& base, const std::array<double, 3>& rgb) {
     ScanSettings s = base;
     s.preview = true;
@@ -71,6 +73,7 @@ std::array<double, 3> meter_exposure(Coolscan& cs, const ScanSettings& base, con
         std::array<std::vector<double>, 3> ch;
         for (size_t i = 0; i < n; i++) {
             const uint16_t* p = &img.px[i * img.c];
+            // Nearly black pixels (below 3% of full scale) don't count.
             if (std::max({p[0], p[1], p[2]}) > 255 * 0.03)
                 for (int c = 0; c < 3; c++) ch[size_t(c)].push_back(p[c]);
         }

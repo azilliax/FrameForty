@@ -10,10 +10,24 @@ namespace cs {
 
 namespace {
 
+// Film gamma (density per unit log exposure): colour negative film, and black-and-white
+// negative film with typical development.
 constexpr double FILM_GAMMA = 0.6, BW_GAMMA = 0.65;
+// Clear colour-negative base rows: spread / level below BASE_UNIFORM (real: 0.03-0.06), and
+// blue below BASE_ORANGE of red (real base 0.28; gate above 1). At least BASE_MIN_ROWS of
+// them, or the base is taken from the brightest film instead.
 constexpr double BASE_UNIFORM = 0.08, BASE_ORANGE = 0.8;
 constexpr int BASE_MIN_ROWS = 10;
+// Colour negative detection (real LS-40, 2026-12-12): the least dense film (brightest 1%)
+// of 26 colour negatives had B/R 0.25-0.40 and G/R 0.48-0.64, slides B/R 1.00-1.07 and
+// G/R 1.00-1.44. The brightest film is the test, not the average: a sunset slide is
+// orange overall but its brightest parts are near white.
 constexpr double DETECT_BR = 0.6, DETECT_GR = 0.75;
+// Black-and-white negatives (real 2026-12-12), on linear data: a clear row's 10th
+// percentile is at least CLEAR_FLAT of its 90th (real clear margins 0.75-0.80, picture rows
+// 0.15-0.45; strip.hpp's 0.8 is on gamma-encoded data) and its level at least CLEAR_FRAC
+// of the clearest film's. Median chroma below MONO_CHROMA: monochrome (real B&W
+// ~0.03-0.05, colour 0.45 or more). Gate is at least GATE_FRAC x clear film (real ~2x).
 constexpr double CLEAR_FLAT = 0.6, CLEAR_FRAC = 0.9, MONO_CHROMA = 0.12, GATE_FRAC = 1.25;
 
 // H x W x 3 doubles (numpy float64 working copies).
@@ -147,7 +161,8 @@ std::vector<int> clear_film_rows(const A3& a, double full = 65535.0) {
         std::vector<double> v;
         for (int y : r) v.push_back(p10[size_t(y)]);
         double lv = median(v);
-        // a plateau at the clipping limit is gate (it clips, then is only ~1.4x clear film)
+        // a plateau at the clipping limit is gate (exposed for the film, the gate clips, and
+        // then is only ~1.4x clear film instead of ~2x)
         if (lv < 0.97 * full) {
             levels.push_back(lv);
             kept.push_back(r);
@@ -155,6 +170,8 @@ std::vector<int> clear_film_rows(const A3& a, double full = 65535.0) {
     }
     if (kept.empty()) return {};
     // Clear film is at the frame's ends, stops at a sharp frame edge, and is the outermost film.
+    // Sharp: within 3% of the height inwards the film is far denser (real: clear ~40,000,
+    // picture 2,000-8,000). A bright, even band of sky on a black-and-white slide is neither.
     int reach = std::max(2, int(0.03 * n));
     std::vector<std::vector<int>> edge_plats;
     std::vector<double> edge_levels;
@@ -241,6 +258,8 @@ double chroma(const A3& a, const Mask& win, const std::array<double, 3>& ref) {
     return median(ch);
 }
 
+// Detection works on every step-th row and column: at least 700 along the short side (all
+// of them if fewer).
 int detect_step(const Image& rgb) { return std::max(1, std::min(rgb.h, rgb.w) / 700); }
 
 double max_value(const A3& a) {

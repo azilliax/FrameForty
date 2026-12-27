@@ -10,6 +10,7 @@ namespace FrameForty
 {
     static class FolderPicker
     {
+        /// Lets the person pick a folder, starting in `start`; null if cancelled.
         public static string Pick(Window owner, string title, string start)
         {
             var dialog = (IFileOpenDialog)new FileOpenDialogRCW();
@@ -44,6 +45,7 @@ namespace FrameForty
         [DllImport("shell32.dll", CharSet = CharSet.Unicode, PreserveSig = true)]
         static extern int SHCreateItemFromParsingName(string path, IntPtr pbc, ref Guid riid, out IShellItem item);
 
+        // the FileOpenDialog COM class (CLSID_FileOpenDialog)
         [ComImport, Guid("DC1C5A9C-E88A-4dde-A5A1-60F82A20AEF7")]
         class FileOpenDialogRCW { }
 

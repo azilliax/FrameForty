@@ -12,7 +12,8 @@
 //                              (after Check) before the snapshot (the driver ones change the
 //                              real scanner's driver, through the administrator prompt; batch
 //                              scans slides for COOLSCAN_SNAPSHOT_BATCH_SECONDS, default 20)
-// None of these change the saved settings. Alerts go to the log instead.
+// None of these change the saved settings. Alerts go to the log instead. A trace of the run
+// (timings, state and the log) is written beside the PNG as FILE.png.txt.
 using System;
 using System.IO;
 using System.Threading.Tasks;
@@ -22,12 +23,15 @@ using System.Windows.Media.Imaging;
 
 namespace FrameForty
 {
+    /// The snapshot hook: Prepare before the window shows, Run once it has rendered.
     static class Snapshot
     {
         static string Env(string name) { return Environment.GetEnvironmentVariable("COOLSCAN_SNAPSHOT" + name); }
 
+        /// COOLSCAN_SNAPSHOT is set: this is an unattended run.
         public static bool Requested { get { return !string.IsNullOrEmpty(Env("")); } }
 
+        /// Applies the settings above and sizes the window.
         public static void Prepare(Window main, ScannerModel model)
         {
             string sim = Env("_SIMULATE");
@@ -46,6 +50,7 @@ namespace FrameForty
         static readonly System.Diagnostics.Stopwatch clock = System.Diagnostics.Stopwatch.StartNew();
         static readonly System.Text.StringBuilder trace = new System.Text.StringBuilder();
 
+        // adds a line about the model's state to the trace
         static void Note(ScannerModel m, string what)
         {
             trace.AppendFormat("{0,7:F2}s {1}: busy={2} stage='{3}' log={4} files={5} shown={6} image={7}\n",
@@ -53,6 +58,7 @@ namespace FrameForty
                 m.ShownImage == null ? "none" : m.ShownImage.PixelWidth + "x" + m.ShownImage.PixelHeight);
         }
 
+        /// Waits for the launch check, runs the job asked for, then saves the picture and quits.
         public static async void Run(Window main, ScannerModel model)
         {
             Note(model, "rendered");
@@ -108,11 +114,13 @@ namespace FrameForty
             Application.Current.Shutdown();
         }
 
+        // until the running job has ended
         static async Task Idle(ScannerModel model)
         {
             while (model.Busy) await Task.Delay(200);
         }
 
+        // draws `e` into a PNG at the screen's DPI
         static void Save(FrameworkElement e, string path)
         {
             var dpi = VisualTreeHelper.GetDpi(e);

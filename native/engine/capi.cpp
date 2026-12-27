@@ -18,6 +18,7 @@ using namespace cs;
 
 namespace {
 
+// `s` into a caller's buffer of `len` bytes, cut to fit, always NUL-terminated.
 void copy(char* dst, int len, const std::string& s) {
     if (!dst || len <= 0) return;
     std::strncpy(dst, s.c_str(), size_t(len) - 1);
@@ -33,6 +34,7 @@ bool feed_film() {
     return n < 0 || n <= 2 || n > 5;
 }
 
+// The engine's options for a cs_connection (NULL: the scanner on USB).
 OpenOptions opts(const cs_connection* c) {
     OpenOptions o;
     if (c && c->simulate) {
@@ -197,6 +199,7 @@ int cs_scan(const cs_connection* c, const cs_scan_request* r, cs_progress_fn pro
         out->width = res.width;
         out->height = res.height;
         copy(out->film, sizeof out->film, res.film);
+        // A slide was scanned: the simulated feed takes it out after the next few checks.
         if (c && c->simulate && c->sim_slide_feed && !j.preview) feed_checks = 0;
     });
 }

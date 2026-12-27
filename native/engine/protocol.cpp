@@ -9,6 +9,7 @@ namespace cs {
 
 namespace {
 
+// The CDB length of each command used; issue() refuses any other length or opcode.
 int cdb_len(int op) {
     switch (op) {
         case 0x00: case 0x12: case 0x15: case 0x16: case 0x17: case 0x1A: case 0x1B:
@@ -18,6 +19,7 @@ int cdb_len(int op) {
     }
 }
 
+// INQUIRY's product string -> the model name SANE's coolscan3 uses for it.
 const char* model_for(const std::string& product) {
     static const std::pair<const char*, const char*> m[] = {
         {"COOLSCANIII", "LS30"}, {"LS-40 ED", "LS40"},   {"LS-50 ED", "LS50"},   {"LS-2000", "LS2000"},
@@ -129,6 +131,7 @@ bool Coolscan::parse_sense(int key, int asc, int ascq, int info) {
         else if (asc == 0x3A) status = NO_DOCS;
         else { status = STATUS_ERROR; ok = false; }
     } else if (key == 0x09) {
+        // Vendor sense 09-80-06-00/01: the command is to be sent again (SANE's REISSUE).
         if (code == 0x09800600 || code == 0x09800601) status = REISSUE;
     } else {
         status = STATUS_ERROR;
@@ -159,12 +162,15 @@ Bytes Coolscan::issue(const Bytes& cdb, const Bytes& data_out, size_t n_in, bool
         t_->write(data_out);
     } else if (phase == 3) {
         if (!n_in) throw CoolscanError(strf("unexpected data-in phase for opcode 0x%02x", op));
+        // READ with data type 0 is image data, which may come in several transfers.
         data_in = (op == 0x28 && cdb[2] == 0x00) ? read_image_data(n_in) : t_->read(n_in);
         if (data_in.size() != n_in)
             logf(Level::Warning, "short data-in for 0x%02x: %zu of %zu bytes", op, data_in.size(), n_in);
     } else if (phase == 0) {
         throw CoolscanError(strf("scanner did not accept command 0x%02x (phase 0)", op));
     } else if (n_data) {
+        // Status phase straight away although data was expected: counted as a failure
+        // whatever the status bytes say.
         logf(Level::Debug, "non-data phase %d but %zu data bytes expected", phase, n_data);
         status_only = true;
     }
@@ -211,6 +217,7 @@ DeviceInfo& Coolscan::inquiry() {
 }
 
 Bytes Coolscan::page_inquiry(int page) {
+    // Twice: first the 4-byte header for the page's length (byte 3), then the whole page.
     scanner_ready(NO_DOCS);
     Bytes r = issue({0x12, 0x01, uint8_t(page), 0x00, 0x04, 0x00}, {}, 4);
     if (r.size() < 4) throw CoolscanError("short page inquiry reply");
@@ -271,6 +278,8 @@ std::string Coolscan::read_adapter() {
 }
 
 void Coolscan::mode_select() {
+    // The parameter list carries the base resolution as the device unit: every position
+    // and size sent later is in units of 1/unit_dpi inch.
     scanner_ready(NO_DOCS);
     Bytes d = from_hex("00 00 00 08 00 00 00 00 00 00 00 01 03 06 00 00");
     put16(d, uint32_t(info.unit_dpi()));
@@ -323,6 +332,7 @@ void Coolscan::execute() {
     issue(from_hex("c1 00 00 00 00 00"));
 }
 
+// Vendor command E0 with a sub-command (load, eject, reset ...), then EXECUTE to run it.
 void Coolscan::vendor_e0(int sub) {
     scanner_ready(NO_DOCS);
     issue({0xE0, 0x00, uint8_t(sub), 0, 0, 0, 0, 0, 0x0D, 0x00}, Bytes(13, 0));
@@ -395,8 +405,11 @@ Geometry Coolscan::geometry(const ScanSettings& s) const {
     g.height = (ymax - ymin + 1) / g.pitchy;
     g.real_width = g.width * g.pitchx;
     g.real_height = g.height * g.pitchy;
+    // As in SANE: 8-bit lines of odd width come with a pad byte per colour (not on the
+    // LS-30 and LS-2000).
     g.odd_padding = (g.bytes_per_pixel == 1 && (g.width & 1) && i.model != "LS30" && i.model != "LS2000") ? 1 : 0;
     g.n_colors = (s.infrared && !s.preview) ? 4 : 3;
+    // exposure_rgb is in microseconds; the scanner takes units of 10 ns.
     for (int k = 0; k < 3; k++)
         g.exposure[COLOR_CODES[k]] = uint32_t(std::max(1, int(s.exposure * s.exposure_rgb[k] * 100.0)));
     g.focusx = g.xoffset + g.real_width / 2;
@@ -406,6 +419,8 @@ Geometry Coolscan::geometry(const ScanSettings& s) const {
 
 // ---------------------------------------------------------------- scan setup
 
+// SEND, data type 0x88: where each of the adapter's frames lies (start, left, end, right,
+// in device units).
 void Coolscan::set_boundary(const ScanSettings& s) {
     const DeviceInfo& i = info;
     scanner_ready(READY);
@@ -429,6 +444,8 @@ void Coolscan::set_boundary(const ScanSettings& s) {
     issue(cdb, d);
 }
 
+// SEND, data type 0x03: an identity lookup table per colour, so the raw values come through
+// unchanged.
 void Coolscan::send_lut(const Geometry& g, const ScanSettings&) {
     uint32_t n_lut = 1u << info.maxbits;
     for (int c = 0; c < g.n_colors; c++) {
@@ -445,6 +462,7 @@ void Coolscan::send_lut(const Geometry& g, const ScanSettings&) {
 }
 
 void Coolscan::set_window(const Geometry& g, const ScanSettings& s, ScanType kind) {
+    // One window per colour. CDB byte 9 is 0x80 for these four models, as in SANE.
     const std::string& m = info.model;
     Bytes cdb = from_hex((m == "LS40" || m == "LS4000" || m == "LS50" || m == "LS5000")
                              ? "24 00 00 00 00 00 00 00 3a 80" : "24 00 00 00 00 00 00 00 3a 00");
@@ -518,6 +536,7 @@ void Coolscan::scan(Geometry& g, const ScanSettings& s, ScanType kind) {
     } catch (const CoolscanError& e) {  // informational only
         logf(Level::Warning, "could not read back exposure: %s", e.what());
     }
+    // SCAN, with the colour codes to capture as its data.
     Bytes cdb = from_hex(g.n_colors == 3 ? "1b 00 00 00 03 00" : "1b 00 00 00 04 00");
     Bytes d = from_hex(g.n_colors == 3 ? "01 02 03" : "01 02 03 09");
     issue(cdb, d);
@@ -562,6 +581,7 @@ Geometry Coolscan::start(ScanSettings& s) {
 int Coolscan::lines_per_read(const Geometry& g, const ScanSettings& s) const {
     long n = long(g.line_bytes_in()) * s.samples_per_scan;
     if (read_chunk_bytes <= 0) return 1;
+    // READ's transfer length has 24 bits.
     return int(std::max(1L, std::min(read_chunk_bytes / n, 0xFFFFFFL / n)));
 }
 

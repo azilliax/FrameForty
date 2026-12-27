@@ -33,6 +33,7 @@ from . import dust as _d
 
 @dataclass
 class MarkParams:
+    """Tuning of the mark detection. Specks are found at full size, scratches on a half-size image."""
     background: int = 5         # px: the local mean a speck is compared with
     seed_sigma: float = 8.0     # a speck must exceed this many grain sigmas somewhere ...
     grow_sigma: float = 3.0     # ... and includes its pixels above this
@@ -41,15 +42,15 @@ class MarkParams:
     texture_radius: int = 8     # px
     line_half: int = 15         # half-resolution px: half the length of the line segments (~0.5 mm)
     line_side: int = 2          # half-resolution px: the film each side of a line is this far out
-    angles: int = 16
+    angles: int = 16            # line orientations tried, evenly over 180 degrees
     line_sigma: float = 6.0     # line response over its own noise
     line_len: int = 15          # half-resolution px: the shortest scratch
     line_smooth: float = 2.0    # as `smooth`, for scratches (grain spread of the half-size image)
     line_crowd: float = 1.6     # line pixels within `crowd_radius`, per row of the box, over the
     crowd_radius: int = 8       # line's own width: more is parallel picture structure (railings)
     line_width: float = 4.0     # half-resolution px: wider isn't a scratch
-    grow_px: int = 1
-    noise_block: int = 128
+    grow_px: int = 1            # px: extra dilation of the final mask
+    noise_block: int = 128      # px: block size of the local noise estimate
 
     @classmethod
     def for_sensitivity(cls, sensitivity: float = 1.0) -> "MarkParams":
@@ -65,6 +66,7 @@ class MarkParams:
 
 @dataclass
 class MarkResult:
+    """What detect_marks() found and how long it (and the fill) took."""
     mask: np.ndarray            # bool, pixels that were filled
     specks: int
     scratches: int
@@ -72,6 +74,7 @@ class MarkResult:
 
     @property
     def fraction(self) -> float:
+        """Share of the picture that was filled (0..1)."""
         return float(self.mask.mean()) if self.mask.size else 0.0
 
     def describe(self) -> str:
@@ -139,10 +142,12 @@ def _components(lab: np.ndarray, n: int, value: np.ndarray):
 
 
 def _mad(v: np.ndarray) -> float:
+    """Robust standard deviation: the median absolute deviation / 0.674."""
     return float(np.median(np.abs(v - np.median(v)))) / 0.674
 
 
 def _local_sd(a: np.ndarray, exclude: np.ndarray, r: int) -> np.ndarray:
+    """Standard deviation of `a` over a (2r+1)^2 square, leaving out the `exclude` pixels."""
     w = (~exclude).astype(np.float32)
     s0 = np.maximum(_d.box_sum(w, r), 1)
     mu = _d.box_sum(a * w, r) / s0

@@ -16,6 +16,7 @@ namespace FrameForty
 {
     static class ImageLoader
     {
+        // the cache: at most CacheEntries pictures, the oldest dropped first; `gate` guards both
         static readonly object gate = new object();
         static readonly Dictionary<string, BitmapSource> cache = new Dictionary<string, BitmapSource>();
         static readonly LinkedList<string> order = new LinkedList<string>();
@@ -49,6 +50,7 @@ namespace FrameForty
             return img;
         }
 
+        /// Reads the file (shared, so a file being written or deleted doesn't fail) and scales it down.
         static BitmapSource Decode(string path, int maxPixels)
         {
             BitmapFrame frame;
@@ -68,6 +70,8 @@ namespace FrameForty
             return bmp;
         }
 
+        /// The pixels as 8-bit BGR: 16-bit formats by their high byte (see the top of the file),
+        /// any other through WPF's conversion.
         static byte[] ToBgr24(BitmapSource src, int w, int h)
         {
             var f = src.Format;

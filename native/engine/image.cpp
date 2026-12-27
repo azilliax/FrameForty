@@ -106,7 +106,8 @@ Image rotate_cw(const Image& img, int degrees) {
 }
 
 bool looks_empty(const Image& img) {
-    // A real LS-40 + SA-21 sometimes scans a slot past the strip's end as all black.
+    // A real LS-40 + SA-21 sometimes scans a slot past the strip's end as all black, without
+    // reporting "no film" (2026-12-09).
     size_t n = size_t(img.h) * img.w;
     std::vector<double> mx(n);
     for (size_t i = 0; i < n; i++) {
@@ -124,10 +125,10 @@ std::array<double, 3> clipped_fraction(const Image& img) {
     std::array<size_t, 3> clip{0, 0, 0};
     for (size_t i = 0; i < n; i++) {
         const uint16_t* p = &img.px[i * img.c];
-        if (std::max({p[0], p[1], p[2]}) <= full * 0.03) continue;
+        if (std::max({p[0], p[1], p[2]}) <= full * 0.03) continue;  // the black mount
         frame++;
         for (int c = 0; c < 3; c++)
-            if (p[c] >= full - (full >> 8)) clip[size_t(c)]++;
+            if (p[c] >= full - (full >> 8)) clip[size_t(c)]++;  // within 1/256 of full scale
     }
     if (!frame) return {0, 0, 0};
     return {double(clip[0]) / frame, double(clip[1]) / frame, double(clip[2]) / frame};

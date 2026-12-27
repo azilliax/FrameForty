@@ -33,6 +33,7 @@ from .dust import erode, film_area
 
 @dataclass
 class ColorParams:
+    """Tuning of the colour correction."""
     black_pct: float = 0.1      # percentile used as each channel's black point
     white_pct: float = 99.9     # percentile used as each channel's white point
     strength: float = 1.0       # 0 = levels only, 1 = full midtone balance
@@ -43,6 +44,7 @@ class ColorParams:
 
 @dataclass
 class ColorResult:
+    """What analyse() found: per-channel black and white points (input scale) and midtone gammas."""
     black: list = field(default_factory=list)
     white: list = field(default_factory=list)
     gamma: list = field(default_factory=list)
@@ -72,6 +74,7 @@ def picture_area(rgb: np.ndarray, ir: np.ndarray | None = None, margin_frac: flo
 
 
 def _longest_run(flags: np.ndarray) -> tuple[int, int]:
+    """[start, end) of the longest run of True; the whole range if there is none."""
     best, start, cur = (0, len(flags)), None, 0
     blen = -1
     for i, f in enumerate(np.r_[flags, False]):
@@ -103,6 +106,7 @@ def film_window(rgb: np.ndarray, level: float = 0.03) -> np.ndarray:
 
 
 def _sample(mask: np.ndarray, max_n: int = 400_000) -> tuple[np.ndarray, np.ndarray]:
+    """Coordinates (ys, xs) of the mask's pixels, thinned evenly to at most max_n (speed)."""
     ys, xs = np.nonzero(mask)
     if len(ys) > max_n:
         step = len(ys) // max_n + 1

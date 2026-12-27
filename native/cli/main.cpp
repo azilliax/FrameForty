@@ -30,11 +30,12 @@ using namespace cs;
 
 namespace {
 
+// The command line, parsed: COMMAND, then options and positional arguments in any order.
 struct Args {
     std::string command;
     std::vector<std::string> positional;
     std::map<std::string, std::string> opts;  // --name -> value ("1" for flags)
-    std::vector<std::string> exposure;
+    std::vector<std::string> exposure;        // --exposure R G B (the one option with 3 values)
     bool has(const std::string& k) const { return opts.count(k) > 0; }
     std::string get(const std::string& k, const std::string& def = "") const {
         auto it = opts.find(k);
@@ -98,6 +99,8 @@ OpenOptions open_options(const Args& a) {
     o.sim.model = a.get("--sim-model", "LS-40");
     o.sim.n_frames = std::atoi(a.get("--sim-frames", "1").c_str());
     o.sim.brightness = std::atof(a.get("--sim-brightness", "1.6").c_str());
+    // Hidden options for testing: a simulated strip in the SA-21 (6 windows), and its shape
+    // as "key=value,..." (StripModel::parse).
     if (a.has("--sim-strip") || a.has("--sim-strip-opts")) {
         o.sim.n_frames = 6;
         o.sim.strip = StripModel::parse(a.get("--sim-strip-opts"));
@@ -254,7 +257,7 @@ int cmd_watch(const Args& a) {
         std::string line;
         try {
             auto cs = connect_scanner(o);
-            cs->issue(Bytes(6, 0), {}, 0, false);
+            cs->issue(Bytes(6, 0), {}, 0, false);  // TEST UNIT READY (opcode 0)
             Sense s = cs->sense;
             line = strf("TUR %02x-%02x-%02x-%02x", s.key, s.asc, s.ascq, s.info);
             std::string adapter;
@@ -304,6 +307,8 @@ int main(int argc, char** argv) {
         argv = utf8_argv.data();
     }
 #endif
+    // Exit status: 0 done, 1 error (or no scanner found, driver not attached), 2 bad command
+    // line, 3 no film.
     try {
         Args a = parse(argc, argv);
         if (a.has("--verbose")) set_log_level(Level::Debug);

@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-only
-// Engine tests (no test framework needed): run with `make test`.
+// Engine tests (no test framework needed): run with `make test`. They run against the
+// simulated scanner (LS-40 unless a test names another model).
 #include <cmath>
 #include <cstdio>
 #include <functional>
@@ -17,6 +18,7 @@
 
 using namespace cs;
 
+// CHECK records a failure and carries on; test() runs one named test and reports it.
 static int g_failed = 0, g_run = 0;
 #define CHECK(cond)                                                                       \
     do {                                                                                  \
@@ -292,7 +294,7 @@ int main() {
     });
 
     test("C interface (as the app uses it): check, preview, scan, cancel", [](bool& ok) {
-        cs_connection c{1, 1, 1.6, 0, 0};
+        cs_connection c{1, 1, 1.6, 0, 0};  // simulated, 1 frame, brightness 1.6, no strip, no slide feed
         cs_status st;
         CHECK(cs_check(&c, &st) == CS_OK);
         CHECK(std::string(st.adapter_name) == "Mount" && st.film_loaded == 1 && st.max_dpi == 2900);
@@ -362,7 +364,7 @@ int main() {
         CHECK(cs_media_check(&strip, &m) == CS_OK && std::string(m.adapter_name) == "6Strip");
         CHECK(cs_scan(&strip, &r, nullptr, nullptr, &res) == CS_ERROR);
         CHECK(std::string(res.error).find("MA-20") != std::string::npos);
-        // no film: not an error, just none loaded
+        // without the slide feed the simulated slide is always in
         cs_connection plain{1, 1, 1.6, 0, 0};
         CHECK(cs_media_check(&plain, &m) == CS_OK && m.film_loaded == 1);
     });
@@ -450,7 +452,8 @@ int main() {
         CHECK(crc32(iend, 4) == 0xAE426082u);  // every PNG's IEND chunk
         const char* abc = "123456789";
         CHECK(crc32(reinterpret_cast<const uint8_t*>(abc), 9) == 0xCBF43926u);  // the standard check value
-        // streams for an outside decoder: written here, checked by tests/test_native.py
+        // only the zlib header is checked here; tests/test_native.py decodes the CLI's PNGs
+        // with an outside decoder (Pillow)
         std::vector<std::vector<uint8_t>> inputs = {{}, {42}, std::vector<uint8_t>(100000, 7)};
         std::vector<uint8_t> mixed;
         uint32_t x = 1;

@@ -18,14 +18,17 @@ using System.Windows.Threading;
 
 namespace FrameForty
 {
+    /// The Film setting (the names are the labels, matched by EqualsParameter).
     enum FilmChoice { Auto, Slide, Negative }
 
+    /// One line of the log, at one of the engine's levels (Engine.LOG_*).
     sealed class LogLine
     {
         public int Level { get; set; }
         public string Text { get; set; }
     }
 
+    /// An item of a fixed menu (Rotate, Exposure): the value it sets and its label.
     sealed class Choice
     {
         public int Value { get; set; }
@@ -41,6 +44,7 @@ namespace FrameForty
         public string Label { get { return label; } set { SetField(ref label, value); } }
     }
 
+    /// A picture in the recent scans; its thumbnail is loaded in the background when shown.
     sealed class FileItem : Observable
     {
         public string Path { get; set; }
@@ -49,9 +53,13 @@ namespace FrameForty
         public BitmapSource Thumbnail { get { return thumbnail; } set { SetField(ref thumbnail, value); } }
     }
 
+    /// The app's state and its jobs, bound to MainWindow.xaml. Properties are set on the UI
+    /// thread; the engine calls block, so each job runs on a pool thread (Run) and hands its
+    /// results back through `ui`. The folder, keepRaw, simulate and simulateStrip are kept
+    /// between launches (Settings); the scan settings start afresh at each launch.
     sealed class ScannerModel : Observable
     {
-        readonly Dispatcher ui = Dispatcher.CurrentDispatcher;
+        readonly Dispatcher ui = Dispatcher.CurrentDispatcher;  // the UI thread's, for results from jobs
 
         public ScannerModel()
         {
@@ -62,6 +70,7 @@ namespace FrameForty
             simulateStrip = Settings.GetBool("simulateStrip");
             keepRaw = Settings.GetBool("keepRaw");
 
+            // the engine logs from any thread; lines are added on the UI thread
             Engine.SetLogCallback((level, text) => ui.BeginInvoke(new Action(() => Append(level, text))));
 
             CheckCommand = new Command(Check, () => !Busy);
@@ -98,14 +107,16 @@ namespace FrameForty
         /// The last scanner's full resolution (the LS-40's until one has been found): the
         /// Resolution menu offers it divided by 1 to 10, the steps the scanner can take.
         int maxDpi = 2900;
+        // the items are made once; NoteScanner relabels them for the scanner found
         public List<ResolutionChoice> Resolutions { get; } = Enumerable.Range(1, 10)
             .Select(n => new ResolutionChoice { Value = n, Label = ResolutionLabel(2900, n) }).ToList();
         static string ResolutionLabel(int max, int n) { return n == 1 ? max + " dpi (full)" : max / n + " dpi"; }
-        int step = 1;
+        int step = 1;  // the Resolution setting: the scanner's maximum divided by this (1 = full)
         public int Step { get { return step; } set { SetField(ref step, value); } }
 
         /// The last scanner's slide mount adapter: MA-20 on the LS-40, MA-21 on the LS-50 and LS-5000.
         string mountAdapter = "MA-20";
+        // the slide mount adapter's name for a scanner name; "" (none found yet) counts as the LS-40
         static string MountAdapter(string scanner)
         {
             return string.IsNullOrEmpty(scanner) || scanner.Contains("LS-40") ? "MA-20" : "MA-21";
@@ -126,10 +137,10 @@ namespace FrameForty
             new Choice { Value = 0, Label = "None" }, new Choice { Value = 90, Label = "90° right" },
             new Choice { Value = 180, Label = "180°" }, new Choice { Value = 270, Label = "90° left" },
         };
-        int rotate;
+        int rotate;  // degrees clockwise: 0, 90, 180, 270
         public int Rotate { get { return rotate; } set { SetField(ref rotate, value); } }
 
-        bool dust = true;
+        bool dust = true;  // infrared dust removal (B&W: from the picture)
         public bool Dust { get { return dust; } set { SetField(ref dust, value); } }
 
         bool color = true;
@@ -159,6 +170,7 @@ namespace FrameForty
                 Raise("CanChangeSimulateStrip");
             }
         }
+        // the strip setting applies only to the simulator, and not during a batch
         public bool CanChangeSimulateStrip { get { return simulate && !batch; } }
 
         bool simulateStrip;
@@ -179,7 +191,7 @@ namespace FrameForty
 
         // ------------------------------------------------------------------ state
 
-        bool busy;
+        bool busy;  // a job is running: one at a time
         public bool Busy
         {
             get { return busy; }
@@ -227,6 +239,7 @@ namespace FrameForty
         /// adapter (it's checked again when it starts, on every poll and in every scan).
         public bool BatchAvailable { get { return adapterName == "Mount"; } }
 
+        // the job's stage and progress (0..1; < 0 unknown) for the status bar
         string stage = "";
         public string Stage { get { return stage; } private set { if (SetField(ref stage, value)) Raise("StageText"); } }
 
@@ -255,6 +268,7 @@ namespace FrameForty
         public ObservableCollection<LogLine> Log { get; } = new ObservableCollection<LogLine>();
         public ObservableCollection<FileItem> Files { get; } = new ObservableCollection<FileItem>();
 
+        /// The picture in the viewer; setting it selects it in the recent scans and loads it.
         string shown;
         public string Shown
         {
@@ -272,6 +286,7 @@ namespace FrameForty
         BitmapSource shownImage;
         public BitmapSource ShownImage { get { return shownImage; } private set { SetField(ref shownImage, value); } }
 
+        /// The recent scan picked; picking one shows it.
         FileItem selectedFile;
         public FileItem SelectedFile
         {
@@ -307,12 +322,14 @@ namespace FrameForty
 
         // ------------------------------------------------------------------ engine plumbing
 
+        /// Adds a line to the log, keeping the last 2000.
         void Append(int level, string text)
         {
             Log.Add(new LogLine { Level = level, Text = text });
             while (Log.Count > 2000) Log.RemoveAt(0);
         }
 
+        /// The whole log, for Copy All.
         public string LogText()
         {
             var sb = new StringBuilder();
@@ -320,6 +337,8 @@ namespace FrameForty
             return sb.ToString();
         }
 
+        /// The scanner to use: USB, or the simulator (a slide, or a strip in the SA-21). The
+        /// simulator is an LS-40 unless COOLSCAN_SIM_MODEL (read by the engine) says LS-50 or LS-5000.
         Engine.Connection Connection
         {
             get
@@ -331,14 +350,16 @@ namespace FrameForty
             }
         }
 
+        /// A running job's cancel flag: set on the UI thread, read on the job's thread.
         sealed class Job
         {
             public volatile bool Cancelled;
         }
 
-        Job job;
+        Job job;  // the running job, for Cancel
 
-        /// Runs `work` off the UI thread with the UI marked busy.
+        /// Runs `work` off the UI thread with the UI marked busy. Does nothing while another job
+        /// runs. Afterwards the files are listed again.
         void Run(string title, Action<Job> work)
         {
             if (Busy) return;
@@ -369,6 +390,8 @@ namespace FrameForty
             });
         }
 
+        /// The progress callback for a job: shows the stage on the UI thread (not once cancelled,
+        /// so "Stopping…" stays) and answers false to cancel.
         Func<string, double, bool> Progress(Job j)
         {
             return (s, f) =>
@@ -384,6 +407,8 @@ namespace FrameForty
             };
         }
 
+        /// Asks the running job to stop: the engine sees it at its next progress call, a batch
+        /// also between polls.
         public void Cancel()
         {
             if (job == null) return;
@@ -394,7 +419,7 @@ namespace FrameForty
 
         // ------------------------------------------------------------------ actions
 
-        bool launched;
+        bool launched;  // CheckOnLaunch has run
 
         /// Look for the scanner once when the window first appears.
         public void CheckOnLaunch()
@@ -404,6 +429,7 @@ namespace FrameForty
             Check();
         }
 
+        /// Asks the scanner what it is and what's in it, for Device Status and the menus.
         public void Check() { Check(true); }
 
         /// `alertDriver`: say so in an alert when the scanner needs its driver (not right after
@@ -469,7 +495,8 @@ namespace FrameForty
                                   "Scanner Not Found");
                     else if (rc != DriverHelper.DECLINED)
                         ShowError(message, install ? "Couldn't Install the Driver" : "Couldn't Remove the Driver");
-                    // after the job ends, look again
+                    // after the job ends, look again (at Background priority, so after Run has
+                    // cleared Busy; Check does nothing while busy)
                     ui.BeginInvoke(new Action(() => Check(install)), DispatcherPriority.Background);
                 }));
             });
@@ -478,6 +505,7 @@ namespace FrameForty
         void LoadFilm() { Simple("Load", (Engine.Connection c, out string e) => Engine.Load(c, out e)); }
         void EjectFilm() { Simple("Eject", (Engine.Connection c, out string e) => Engine.Eject(c, out e)); }
 
+        /// An engine call that takes only the connection and gives an error (eject, load).
         delegate int SimpleCall(Engine.Connection c, out string error);
 
         void Simple(string title, SimpleCall call)
@@ -490,7 +518,8 @@ namespace FrameForty
                 ui.BeginInvoke(new Action(() =>
                 {
                     if (rc != Engine.OK) Failed(rc, err);
-                    // after the job ends, look again (film loaded or not)
+                    // after the job ends, look again (film loaded or not; at Background priority,
+                    // so after Run has cleared Busy)
                     ui.BeginInvoke(new Action(Check), DispatcherPriority.Background);
                 }));
             });
@@ -504,6 +533,7 @@ namespace FrameForty
         static readonly string PreviewFolder = Path.Combine(
             Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "FrameForty", "Previews");
 
+        /// The path for the next preview, with the earlier previews deleted.
         static string FreshPreviewPath()
         {
             Directory.CreateDirectory(PreviewFolder);
@@ -514,6 +544,8 @@ namespace FrameForty
             return Path.Combine(PreviewFolder, "preview.png");
         }
 
+        /// Scans (or previews) what's in the scanner with the current settings. A scan goes in the
+        /// folder under the Name, or a dated name, made unique.
         void Scan(bool preview)
         {
             string outPath;
@@ -533,6 +565,7 @@ namespace FrameForty
             });
         }
 
+        /// The settings of a scan or preview, taken on the UI thread for a job to use.
         Engine.ScanOptions ScanOptionsFor(bool preview, string outPath)
         {
             int filmCode = film == FilmChoice.Auto ? -1 : film == FilmChoice.Negative ? 1 : 0;
@@ -590,6 +623,8 @@ namespace FrameForty
             });
         }
 
+        /// The batch's job thread: checks the adapter, then polls the scanner about once a second
+        /// (MediaCheck) and scans each slide put in, until cancelled or something fails.
         void BatchLoop(Job j, Engine.Connection conn, Engine.ScanOptions o, string n)
         {
             Action<Action> onUi = a => ui.BeginInvoke(a);
@@ -720,6 +755,7 @@ namespace FrameForty
             });
         }
 
+        /// A job's end (from any thread): shows the picture it made, or the error (none when cancelled).
         void Finish(int rc, Engine.ScanResult result)
         {
             ui.BeginInvoke(new Action(() =>
@@ -740,6 +776,7 @@ namespace FrameForty
 
         // ------------------------------------------------------------------ files
 
+        /// The Name setting with anything but letters, digits, - _ and . taken out.
         public string CleanName
         {
             get
@@ -751,6 +788,7 @@ namespace FrameForty
             }
         }
 
+        // the name when none is given: scan_YYYYMMDD_HHMMSS
         static string DefaultName() { return "scan_" + DateTime.Now.ToString("yyyyMMdd_HHmmss", CultureInfo.InvariantCulture); }
 
         /// `name`, or name-2, name-3 … so no earlier scan is overwritten (a scan's files are
@@ -772,6 +810,8 @@ namespace FrameForty
             return n + "-" + k;
         }
 
+        /// Lists the folder's pictures again for the recent scans (newest first, at most 60),
+        /// keeping the items, and their thumbnails, of files already listed.
         public void RefreshFiles()
         {
             FileInfo[] infos;
@@ -802,6 +842,7 @@ namespace FrameForty
             if (showThumbnails) LoadThumbnails();
         }
 
+        /// Loads the missing thumbnails on a pool thread.
         void LoadThumbnails()
         {
             var todo = Files.Where(f => f.Thumbnail == null).ToList();
@@ -816,7 +857,7 @@ namespace FrameForty
             });
         }
 
-        int shownVersion;
+        int shownVersion;  // so a slow load can't replace a picture chosen after it
 
         void LoadShownImage()
         {
@@ -866,10 +907,12 @@ namespace FrameForty
             }
         }
 
+        /// Puts an alert's text in the log instead (the snapshot hook shows no alerts).
         public void LogError(string text) { Append(Engine.LOG_ERROR, text); }
 
         // ------------------------------------------------------------------ helpers
 
+        /// Shows an alert (through ErrorRaised, which MainWindow handles).
         public void ShowError(string message, string title = "Something went wrong")
         {
             var h = ErrorRaised;

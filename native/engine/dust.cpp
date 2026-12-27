@@ -48,6 +48,7 @@ DustResult detect_dust(const Plane& ir, const DustParams& p) {
     float med = median(vals);
     float floor = med * 1e-3f, logmed = std::log(med);
     Plane lf(ir.h, ir.w);
+    // Outside the film, the film median, so the mount edge doesn't look like a deep mark.
     for (size_t i = 0; i < ir.size(); i++) lf.v[i] = res.film.v[i] ? std::log(std::max(ir.v[i], floor)) : logmed;
     Plane env = min_filter(max_filter(lf, p.window), p.window);  // closing = upper envelope
     env = box_mean(env, std::max(1, p.window / 4));               // soften the blocky closing

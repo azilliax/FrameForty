@@ -4,32 +4,39 @@ import AppKit
 import Foundation
 import ImageIO
 
+/// The Film setting; the raw value is the label shown.
 enum FilmChoice: String, CaseIterable, Identifiable {
     case auto = "Auto", slide = "Slide", negative = "Negative"
     var id: String { rawValue }
 }
 
+/// One line of the log, at one of the engine's levels (CS_DEBUG ... CS_ERROR_LEVEL).
 struct LogLine: Identifiable {
     let id = UUID()
     let level: Int32
     let text: String
 }
 
-/// Shared with the C callbacks: the cancel flag and where progress goes.
+/// Shared with the C callbacks: the cancel flag and where progress goes. `cancelled` is set
+/// on the main thread and read by the job's thread and the engine's progress callback.
 final class JobContext: @unchecked Sendable {
     weak var model: ScannerModel?
     var cancelled = false
     init(model: ScannerModel) { self.model = model }
 }
 
+/// The app's state and its jobs. Lives on the main thread; the engine calls block, so each
+/// job runs on a background queue (run(_:_:)) and hands its results back with
+/// DispatchQueue.main.async.
 @MainActor
 final class ScannerModel: ObservableObject {
-    // settings (kept between launches)
+    // settings: the folder, keepRaw, simulate and simulateStrip are kept between launches
+    // (UserDefaults); the scan settings start afresh at each launch
     @Published var folder: URL { didSet { UserDefaults.standard.set(folder.path, forKey: "folder"); refreshFiles() } }
     @Published var name = ""
     @Published var film: FilmChoice = .auto
     @Published var step = 1                 // resolution: the scanner's maximum divided by this (1 = full)
-    @Published var rotate = 0
+    @Published var rotate = 0               // degrees clockwise: 0, 90, 180, 270
     @Published var dust = true              // infrared dust removal (B&W: from the picture)
     @Published var color = true
     // Exposure in half stops on top of the metered exposure (0 = Auto). Not saved: each launch
@@ -52,9 +59,10 @@ final class ScannerModel: ObservableObject {
     }
 
     // state
-    @Published var busy = false
+    @Published var busy = false             // a job is running: one at a time
     @Published var stage = ""
-    @Published var fraction: Double = -1
+    @Published var fraction: Double = -1    // the job's progress 0...1; < 0 unknown
+    /// The last check's result; nil when the scanner wasn't found.
     @Published var status: cs_status? {
         didSet {  // kept after the scanner goes, so the menus don't change under the user
             guard let s = status, s.max_dpi > 0 else { return }
@@ -67,14 +75,15 @@ final class ScannerModel: ObservableObject {
     @Published private(set) var maxDpi = 2900
     /// The last scanner's slide mount adapter: MA-20 on the LS-40, MA-21 on the LS-50 and LS-5000.
     @Published private(set) var mountAdapter = "MA-20"
+    /// The slide mount adapter's name for a scanner name; "" (none found yet) counts as the LS-40.
     nonisolated static func mountAdapter(_ scanner: String) -> String {
         scanner.isEmpty || scanner.contains("LS-40") ? "MA-20" : "MA-21"
     }
     @Published var statusText = "Press Check to find the scanner."
     @Published var log: [LogLine] = []
-    @Published var shown: URL?
-    @Published var files: [URL] = []
-    @Published var lastError: String?
+    @Published var shown: URL?              // the picture in the viewer
+    @Published var files: [URL] = []        // the folder's pictures, newest first (refreshFiles)
+    @Published var lastError: String?       // shown in an alert while set
     @Published var errorTitle = "Something went wrong"
     @Published var showLog = false          // hidden at launch
     @Published var showThumbnails = false   // the strip of recent scans, hidden at launch
@@ -82,9 +91,9 @@ final class ScannerModel: ObservableObject {
     /// with the settings as they were when it started, which stay locked until it stops.
     @Published private(set) var batch = false
     @Published private(set) var batchCount = 0
-    private var launched = false
+    private var launched = false  // checkOnLaunch has run
 
-    private var job: JobContext?
+    private var job: JobContext?  // the running job, for Cancel
     private var checkWhenIdle = false  // look at the scanner again once the running job has ended
 
     init() {
@@ -98,6 +107,8 @@ final class ScannerModel: ObservableObject {
 
     // MARK: engine plumbing
 
+    /// The engine logs from any thread; lines are added on the main thread. The model lives as
+    /// long as the app, so it's passed unretained.
     private func installLogCallback() {
         let ctx = Unmanaged.passUnretained(self).toOpaque()
         cs_set_log_callback({ ctx, level, msg in
@@ -108,17 +119,20 @@ final class ScannerModel: ObservableObject {
         }, ctx)
     }
 
+    /// Adds a line to the log, keeping the last 2000.
     private func append(_ level: Int32, _ text: String) {
         log.append(LogLine(level: level, text: text))
         if log.count > 2000 { log.removeFirst(log.count - 2000) }
     }
 
+    /// The scanner to use: USB, or the simulator (a slide, or a strip in the SA-21).
     private var connection: cs_connection {
         cs_connection(simulate: simulate ? 1 : 0, sim_frames: 1, sim_brightness: 1.6, sim_strip: simulateStrip ? 1 : 0,
                       sim_slide_feed: 0)
     }
 
-    /// Runs `work` off the main thread with the UI marked busy.
+    /// Runs `work` off the main thread with the UI marked busy. Does nothing while another job
+    /// runs. Afterwards the files are listed again, and a check asked for meanwhile is done.
     private func run(_ title: String, _ work: @escaping (JobContext) -> Void) {
         guard !busy else { return }
         busy = true
@@ -143,6 +157,8 @@ final class ScannerModel: ObservableObject {
         }
     }
 
+    /// Asks the running job to stop: the engine sees it at its next progress call, a batch
+    /// also between polls.
     func cancel() {
         job?.cancelled = true
         stage = "Stopping…"
@@ -157,6 +173,7 @@ final class ScannerModel: ObservableObject {
         check()
     }
 
+    /// Asks the scanner what it is and what's in it, for Device Status and the menus.
     func check() {
         let conn = connection
         run("Check") { _ in
@@ -178,6 +195,7 @@ final class ScannerModel: ObservableObject {
     func eject() { simple("Eject", cs_eject) }
     func load() { simple("Load", cs_load) }
 
+    /// Runs an engine call that takes only the connection and an error buffer (eject, load).
     private func simple(_ title: String, _ f: @escaping (UnsafePointer<cs_connection>?, UnsafeMutablePointer<CChar>?, Int32) -> Int32) {
         let conn = connection
         run(title) { _ in
@@ -201,6 +219,7 @@ final class ScannerModel: ObservableObject {
             .appendingPathComponent("FrameForty/Previews", isDirectory: true)
     }
 
+    /// The path for the next preview, with the earlier previews deleted.
     private static func freshPreviewPath() throws -> String {
         let fm = FileManager.default
         let dir = previewFolder
@@ -242,6 +261,8 @@ final class ScannerModel: ObservableObject {
         return (rc, result)
     }
 
+    /// Scans (or previews) what's in the scanner with the current settings. A scan goes in the
+    /// folder under the Name, or a dated name, made unique.
     func scan(preview: Bool = false) {
         let out: String
         do {
@@ -293,6 +314,8 @@ final class ScannerModel: ObservableObject {
         }
     }
 
+    /// The batch's job thread: checks the adapter, then polls the scanner about once a second
+    /// (cs_media_check) and scans each slide put in, until cancelled or something fails.
     nonisolated private func batchLoop(_ ctx: JobContext, _ conn: cs_connection, _ params: ScanParams,
                                        folder: URL, name: String) {
         func onMain(_ f: @escaping @MainActor () -> Void) { DispatchQueue.main.async { f() } }
@@ -438,6 +461,7 @@ final class ScannerModel: ObservableObject {
         }, ptr)
     }
 
+    /// A job's end: shows the picture it made, or the error (none when cancelled).
     nonisolated private func finish(_ rc: Int32, _ result: cs_scan_result) {
         let show = Self.string(result.show_path)
         let err = Self.string(result.error)
@@ -452,11 +476,13 @@ final class ScannerModel: ObservableObject {
 
     // MARK: files
 
+    /// The Name setting with anything but letters, digits, - _ and . taken out.
     var cleanName: String {
         let allowed = CharacterSet.alphanumerics.union(CharacterSet(charactersIn: "-_."))
         return String(name.trimmingCharacters(in: .whitespaces).unicodeScalars.filter { allowed.contains($0) })
     }
 
+    /// The name when none is given: scan_YYYYMMDD_HHMMSS.
     nonisolated private static func defaultName() -> String {
         let f = DateFormatter()
         f.dateFormat = "'scan_'yyyyMMdd_HHmmss"
@@ -480,6 +506,7 @@ final class ScannerModel: ObservableObject {
         return "\(name)-\(k)"
     }
 
+    /// Lists the folder's pictures again for the recent scans, newest first.
     func refreshFiles() {
         let fm = FileManager.default
         let urls = (try? fm.contentsOfDirectory(at: folder, includingPropertiesForKeys: [.contentModificationDateKey])) ?? []
@@ -528,6 +555,7 @@ final class ScannerModel: ObservableObject {
         return img
     }
 
+    /// Change… : picks the folder scans are saved in.
     func chooseFolder() {
         let p = NSOpenPanel()
         p.canChooseDirectories = true
@@ -540,6 +568,7 @@ final class ScannerModel: ObservableObject {
 
     // MARK: helpers
 
+    /// Shows an alert.
     func showError(_ message: String, title: String = "Something went wrong") {
         errorTitle = title
         lastError = message
@@ -585,6 +614,7 @@ final class ScannerModel: ObservableObject {
         self.fraction = fraction
     }
 
+    /// A string from one of the C structs' char arrays, which Swift imports as tuples.
     nonisolated static func string<T>(_ tuple: T) -> String {
         withUnsafeBytes(of: tuple) { raw in
             let bytes = raw.bindMemory(to: CChar.self)

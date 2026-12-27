@@ -88,6 +88,8 @@ std::vector<uint8_t> zlib_compress(const uint8_t* data, size_t n) {
     BitWriter w{out};
     w.put(1, 1);  // one final block
     w.put(1, 2);  // fixed Huffman codes
+    // head: latest position of each 3-byte hash; prev: the position before it with the same
+    // hash, a ring over the window. Greedy matching, at most MAX_CHAIN candidates each.
     std::vector<int32_t> head(size_t(1) << HASH_BITS, -1), prev(WINDOW, -1);
     auto hash = [&](size_t i) {
         return (uint32_t(data[i]) << 10 ^ uint32_t(data[i + 1]) << 5 ^ uint32_t(data[i + 2])) & ((1u << HASH_BITS) - 1);
@@ -107,6 +109,7 @@ std::vector<uint8_t> zlib_compress(const uint8_t* data, size_t n) {
             for (int chain = 0; cand >= 0 && chain < MAX_CHAIN; chain++) {
                 size_t c = size_t(cand);
                 if (i - c > size_t(WINDOW - 1)) break;
+                // quick reject: a longer match must also agree at best_len
                 if (data[c + size_t(best_len)] == data[i + size_t(best_len)] || best_len == 0) {
                     int l = 0;
                     while (l < max_len && data[c + size_t(l)] == data[i + size_t(l)]) l++;
@@ -133,7 +136,7 @@ std::vector<uint8_t> zlib_compress(const uint8_t* data, size_t n) {
     }
     put_litlen(w, 256);  // end of block
     w.flush();
-    if (out.size() > n + n / 16000 * 5 + 7) {
+    if (out.size() > n + n / 16000 * 5 + 7) {  // more than the stored blocks below take, about
         // Incompressible (noise): stored blocks are smaller than fixed codes.
         out.resize(2);
         for (size_t at = 0; at < n || at == 0; at += 65535) {

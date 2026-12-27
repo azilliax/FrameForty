@@ -43,6 +43,7 @@ Plane masked_mean(const Plane& a, const Plane& w, int r) {
     return num;
 }
 
+// Standard deviation of `a` over a box around each pixel, the excluded pixels left out.
 Plane local_sd(const Plane& a, const Mask& exclude, int r) {
     Plane w = weights(exclude);
     Plane s0 = box_sum(w, r), aw = mul(a, w);
@@ -126,6 +127,9 @@ Mask detect_scratches(const Plane& density, const MarkParams& p, int& count) {
         for (int x = 0; x < w; x++)
             d2.at(y, x) = (density.at(2 * y, 2 * x) + density.at(2 * y, 2 * x + 1) + density.at(2 * y + 1, 2 * x) +
                            density.at(2 * y + 1, 2 * x + 1)) / 4.f;
+    // Line filter: the mean along a segment at each angle, minus the means of the parallel
+    // segments line_side out on either side (the smaller of the two differences, so only a
+    // ridge denser than both sides answers); the best angle wins.
     Plane best(h, w, -std::numeric_limits<float>::infinity());
     Plane acc(h, w), sh, s1, s2;
     const double PI = 3.14159265358979323846;
@@ -155,6 +159,7 @@ Mask detect_scratches(const Plane& density, const MarkParams& p, int& count) {
     int n = 0;
     auto lab = label(line, n);
     if (n == 0) return Mask(H, W);
+    // grain: spread of the high-passed half-size image
     Plane hp = box_mean(d2, 1);
     for (size_t i = 0; i < hp.size(); i++) hp.v[i] = d2.v[i] - hp.v[i];
     Plane grain = block_stat_map(hp, ones, p.noise_block / 2, MAD, 0.01f);
@@ -171,7 +176,7 @@ Mask detect_scratches(const Plane& density, const MarkParams& p, int& count) {
     std::vector<uint8_t> ok(static_cast<size_t>(n) + 1, 0);
     for (int k = 1; k <= n; k++) {
         size_t K = size_t(k);
-        double width = std::max(comp.area[K] / std::max(comp.size[K], 1.0), 1.0);
+        double width = std::max(comp.area[K] / std::max(comp.size[K], 1.0), 1.0);  // area / length
         ok[K] = comp.size[K] >= p.line_len && width <= p.line_width && comp.mean[K] <= p.line_smooth &&
                 cc.mean[K] <= p.line_crowd * width;
         count += ok[K];

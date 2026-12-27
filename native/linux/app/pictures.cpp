@@ -1,4 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-only
+// Loading pictures on one worker thread: TIFFs through the engine's reader, everything else
+// (and TIFFs it can't read) through GTK.
 #include "pictures.hpp"
 
 #include <glib/gstdio.h>
@@ -12,13 +14,15 @@
 
 namespace {
 
+// One picture asked for; deleted once `done` has run.
 struct Request {
     std::string path;
     int max_pixels;
     std::function<void(GdkTexture*)> done;
 };
 
-// An engine image as 8-bit RGB, each output pixel the average of the ones it covers.
+// An engine image as 8-bit RGB, each output pixel the average of the ones it covers. 16-bit
+// samples are reduced by their high byte, as the other apps do, without colour conversion.
 GdkTexture* texture_from(const cs::Image& img, int max_pixels) {
     double scale = std::max(1.0, double(std::max(img.w, img.h)) / max_pixels);
     int w = std::max(1, int(img.w / scale)), h = std::max(1, int(img.h / scale));
@@ -47,6 +51,7 @@ GdkTexture* texture_from(const cs::Image& img, int max_pixels) {
     return t;
 }
 
+// A texture of the file at `path`, or nullptr.
 GdkTexture* read_picture(const std::string& path, int max_pixels) {
     std::string low = path;
     std::transform(low.begin(), low.end(), low.begin(), [](unsigned char c) { return char(g_ascii_tolower(char(c))); });
@@ -60,6 +65,7 @@ GdkTexture* read_picture(const std::string& path, int max_pixels) {
     return gdk_texture_new_from_filename(path.c_str(), nullptr);  // PNG, JPEG, other TIFFs
 }
 
+// Hands the texture to the request's `done` on the main thread, then lets go of both.
 void deliver(Request* r, GdkTexture* t) {
     on_main([r, t] {
         r->done(t);
@@ -68,6 +74,8 @@ void deliver(Request* r, GdkTexture* t) {
     });
 }
 
+// The pool's worker. Thumbnails (256 pixels or less) are kept by path, time and size, up to
+// 300; then all are dropped.
 void work(gpointer data, gpointer) {
     static std::map<std::string, GdkTexture*> kept;  // this function runs on one thread at a time
     auto* r = static_cast<Request*>(data);

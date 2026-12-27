@@ -1,4 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-only
+// The main window's code: alerts, the log's scrolling, keyboard shortcuts the XAML can't bind,
+// quitting during a job, and the dialogs. The rest is bound to ScannerModel in MainWindow.xaml.
 using System;
 using System.Collections.Specialized;
 using System.ComponentModel;
@@ -9,6 +11,7 @@ using Microsoft.Win32;
 
 namespace FrameForty
 {
+    /// The main window, laid out in MainWindow.xaml; its DataContext is the ScannerModel.
     public partial class MainWindow : Window
     {
         readonly ScannerModel model = new ScannerModel();
@@ -42,6 +45,7 @@ namespace FrameForty
             };
             Closing += OnClosing;
 
+            // shortcuts for menu items handled here rather than by a model command
             InputBindings.Add(new KeyBinding(new Command(OpenProcessDialog, () => !model.Busy), Key.O, ModifierKeys.Control));
             InputBindings.Add(new KeyBinding(new Command(ShowHelp), Key.F1, ModifierKeys.None));
             InputBindings.Add(new KeyBinding(new Command(() => model.ShowThumbnails = !model.ShowThumbnails),
@@ -51,7 +55,7 @@ namespace FrameForty
             LogList.InputBindings.Add(new KeyBinding(new Command(CopySelectedLog), Key.C, ModifierKeys.Control));
         }
 
-        bool logScrollPending;
+        bool logScrollPending;  // a scroll to the newest log line is queued
 
         void ScrollLogSoon()
         {
@@ -64,7 +68,7 @@ namespace FrameForty
             }), System.Windows.Threading.DispatcherPriority.Background);
         }
 
-        bool closeWhenIdle;
+        bool closeWhenIdle;  // the person chose to quit: close once the job has stopped
 
         /// Killing a scan mid-transfer hangs the scanner (it needs a power cycle then), so
         /// quitting during a job stops it cleanly between reads first, then closes.
@@ -85,6 +89,7 @@ namespace FrameForty
             model.Cancel();
         }
 
+        /// File > Process a Saved Scan…: picks a raw scan and has the model process it.
         void OpenProcessDialog()
         {
             var dialog = new OpenFileDialog
@@ -127,6 +132,7 @@ namespace FrameForty
 
         void About_Click(object sender, RoutedEventArgs e) { TextWindows.ShowAbout(this); }
 
+        /// Copies the selected log lines, in log order rather than the order they were selected.
         void CopySelectedLog()
         {
             var lines = LogList.SelectedItems.Cast<LogLine>().OrderBy(l => model.Log.IndexOf(l)).Select(l => l.Text);

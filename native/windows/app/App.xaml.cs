@@ -7,6 +7,8 @@ using System.Windows.Threading;
 
 namespace FrameForty
 {
+    /// The application: checks the engine DLL is there, then opens the main window, or runs
+    /// as the administrator helper for the driver.
     public partial class App : Application
     {
         protected override void OnStartup(StartupEventArgs e)

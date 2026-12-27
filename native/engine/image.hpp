@@ -33,13 +33,17 @@ double percentile(std::vector<double>& v, double q);
 double percentile(std::vector<float>& v, double q);
 
 // Rendering for viewing: a fixed gamma (no stretch), or a per-channel auto-levels stretch.
+// Both give 8-bit images; the stretch clips highlights and shifts colours, the gamma shows
+// what the scan really captured.
 Image gamma_8bit(const Image& rgb, double gamma = 2.2);
 Image auto_levels_8bit(const Image& rgb, double low_pct = 0.5, double high_pct = 99.5);
 
 Image rotate_cw(const Image& img, int degrees);  // 0, 90, 180, 270 clockwise
 
 // Metering helpers (coolscan/metering.py).
+// Whether a scan is essentially all black (no picture, no film base).
 bool looks_empty(const Image& img);
+// Fraction of picture pixels (black mount excluded) at full scale, per channel R, G, B.
 std::array<double, 3> clipped_fraction(const Image& img);
 
 }  // namespace cs

@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: GPL-2.0-only
 // The processing pipeline (ports of resolve_film, process_and_save and cmd_process in
 // coolscan/cli.py): dust removal (infrared, or from the picture for B&W film), negative
-// conversion, colour correction; written as NAME_final.tif next to the raw scan.
+// conversion, colour correction; written as NAME_final.tif next to the raw scan, or (the
+// app's default, ScanJob::keep_raw off) as NAME.tif alone.
 #pragma once
 
 #include <optional>
@@ -20,8 +21,9 @@ extern const char* BW_DESC;        // "black-and-white negative film, uninverted
 // scan's description, or the scan itself. Logs what was detected.
 Film resolve_film(std::optional<bool> choice, const Image& rgb, const std::string& desc = "");
 
+// What process_and_save() does; sensitivity, strength and saturation as in ScanJob.
 struct ProcessOptions {
-    bool dust = true, color = true;
+    bool dust = true, color = true;  // a negative is converted (with colour) even if color is off
     Film film = Film::Positive;
     double sensitivity = 1.0, strength = 1.0, saturation = 1.0;
     bool save_mask = false, proof = false;
@@ -34,6 +36,7 @@ std::vector<std::string> process_and_save(const Image& rgb, const Image* ir, con
                                           const std::string& description, const ProcessOptions& o,
                                           std::string* show = nullptr, const Progress& progress = nullptr);
 
+// `process` on a saved raw scan (the CLI's process command, the app's Process a Saved Scan).
 struct ProcessJob {
     std::string input;              // a raw scan, NAME.tif
     std::string ir;                 // default NAME_ir.tif

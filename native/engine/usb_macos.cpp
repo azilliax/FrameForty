@@ -20,6 +20,7 @@ using IntfIf = IOUSBInterfaceInterface800;
 
 std::string kr_text(IOReturn kr) { return strf("%s (0x%08x)", mach_error_string(kr), kr); }
 
+// A number from the service's I/O Registry entry; -1 if it has none.
 int number_property(io_service_t s, const char* key) {
     CFStringRef k = CFStringCreateWithCString(nullptr, key, kCFStringEncodingASCII);
     CFTypeRef v = IORegistryEntryCreateCFProperty(s, k, kCFAllocatorDefault, 0);
@@ -32,7 +33,8 @@ int number_property(io_service_t s, const char* key) {
     return out;
 }
 
-// Every USB device service with Nikon's vendor id and a Coolscan product id.
+// Every USB device service with Nikon's vendor id and a Coolscan product id. The caller
+// releases each service.
 std::vector<std::pair<io_service_t, uint16_t>> coolscan_services() {
     std::vector<std::pair<io_service_t, uint16_t>> out;
     CFMutableDictionaryRef match = IOServiceMatching(kIOUSBHostDeviceClassName);
@@ -51,6 +53,7 @@ std::vector<std::pair<io_service_t, uint16_t>> coolscan_services() {
     return out;
 }
 
+// The COM-style IOKit interface `iid` of a service, through a temporary CFPlugIn.
 template <class T>
 T** query(io_service_t s, CFUUIDRef client_type, CFUUIDRef iid, const char* what) {
     IOCFPlugInInterface** plugin = nullptr;

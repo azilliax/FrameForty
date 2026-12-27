@@ -17,6 +17,7 @@ from .transport import Transport
 
 log = logging.getLogger("coolscan.sim")
 
+# Opcodes with a data-in or data-out phase, and the command lengths the simulator accepts.
 DATA_IN = {0x12, 0x25, 0x28, 0xE1}
 DATA_OUT = {0x15, 0x24, 0x2A, 0xE0, 0x1B}
 CDB_LEN = {0x00: 6, 0x12: 6, 0x15: 6, 0x16: 6, 0x17: 6, 0x1B: 6, 0xC0: 6, 0xC1: 6,
@@ -24,6 +25,7 @@ CDB_LEN = {0x00: 6, 0x12: 6, 0x15: 6, 0x16: 6, 0x17: 6, 0x1B: 6, 0xC0: 6, 0xC1: 
 
 
 class SimulatorError(AssertionError):
+    """The host broke the protocol (an out-of-sequence or malformed transfer)."""
     pass
 
 
@@ -81,9 +83,11 @@ class StripModel:
 
     @property
     def film_end(self) -> int:
+        """Position where the film ends (units)."""
         return self.picture_spans()[-1][1] + self.trail_clear
 
     def picture_spans(self) -> list[tuple[int, int]]:
+        """[start, end) of each picture along the strip (units)."""
         a = self.lead_gate + self.lead_clear
         spans = [(a + k * (self.picture + self.gap), a + k * (self.picture + self.gap) + self.picture)
                  for k in range(self.n_pictures)]
@@ -92,6 +96,7 @@ class StripModel:
         return spans
 
     def window_start(self, k: int, height: int) -> int:
+        """Where window k (1-based) starts along the strip, for windows `height` units tall."""
         if k == 1:
             return 0
         p = height - self.overlap12
@@ -100,6 +105,7 @@ class StripModel:
         return p
 
     def x_offset(self, k: int) -> int:
+        """Sideways position of the film in window k (units)."""
         return self.x_offsets[min(k - 1, len(self.x_offsets) - 1)]
 
     DETAIL_GRID = 30  # units between the random detail's grid points
@@ -150,6 +156,16 @@ class StripModel:
 
 
 class SimulatedLS40(Transport):
+    """A simulated LS-40 behind the Transport interface: commands go in through write(),
+    answers come out of read(), exactly as over USB.
+
+    film: film (or a slide) is loaded; n_frames: frame windows the adapter reports (more
+    than 1 = strip adapter); busy_polls: TEST UNIT READYs answered "busy" after a
+    mechanical command; brightness, channel_gain: how much light the film lets through;
+    film_frames, past_end: a strip of that many frames and what a window past its end
+    does; strip: a physical strip model instead; burst: largest piece one USB read of
+    image data returns; adapter: VPD page 0x01 name (default from the other options).
+    """
     # plausible LS-40 numbers (real values come from the device's inquiry page)
     RES_MAX = 2900
     RES_MIN = 290 // 2  # gives a resolution list down to 145 dpi
@@ -202,6 +218,7 @@ class SimulatedLS40(Transport):
 
     # ---------------------------------------------------------------- transport
     def write(self, data: bytes) -> None:
+        """Host to scanner: a CDB, the 0xD0 phase check or the data-out phase, in that order."""
         data = bytes(data)
         self.log.append(("out", data))
         if self.state == "idle":
@@ -233,6 +250,7 @@ class SimulatedLS40(Transport):
             raise SimulatorError(f"unexpected write in state {self.state}: {data[:16].hex(' ')}")
 
     def read(self, size: int) -> bytes:
+        """Scanner to host: the phase byte, the data-in phase, then the 8 status bytes."""
         if self.state == "phase":
             if size != 1:
                 raise SimulatorError("phase read must be 1 byte")
@@ -293,6 +311,7 @@ class SimulatedLS40(Transport):
 
     # ---------------------------------------------------------------- commands
     def _execute(self, cdb: bytes, data: bytes) -> bytes:
+        """Carry out one command; sets self.sense and returns the data-in bytes, if any."""
         op = cdb[0]
         self._ok()
         if op == 0x00:  # TEST UNIT READY
@@ -450,6 +469,7 @@ class SimulatedLS40(Transport):
     }
 
     def _inquiry_page(self, page: int) -> bytes:
+        """VPD page `page`: 0x00 (pages supported), 0x01 (adapter) or 0xC1 (capabilities)."""
         if page == 0x00:
             pages = self.VPD_PAGES.get(self.adapter, self.VPD_PAGES["Mount"])
             return bytes([0x06, 0x00, 0x00, len(pages)] + pages)
@@ -485,6 +505,7 @@ class SimulatedLS40(Transport):
         return first + b"".join(self._make_line() for _ in range(count - 1))
 
     def _make_line(self) -> bytes:
+        """The next line of the scan in the scanner's format: colour-planar, per sample."""
         s = self.scan
         W, depth, samples = s["width"], s["depth"], s["samples"]
         y = s["line"]

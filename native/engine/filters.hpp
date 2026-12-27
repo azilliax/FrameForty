@@ -23,6 +23,7 @@ struct Plane {
     size_t size() const { return v.size(); }
 };
 
+// One boolean per pixel, as bytes.
 struct Mask {
     int h = 0, w = 0;
     std::vector<uint8_t> v;  // 0 / 1
@@ -31,7 +32,7 @@ struct Mask {
     uint8_t& at(int y, int x) { return v[size_t(y) * w + x]; }
     uint8_t at(int y, int x) const { return v[size_t(y) * w + x]; }
     size_t size() const { return v.size(); }
-    size_t count() const;
+    size_t count() const;  // pixels set
     bool any() const;
 };
 
@@ -46,9 +47,11 @@ struct FImage {
 };
 
 FImage to_float(const Image& img);    // the same values, as floats
+// Channel c as floats (same values).
 Plane channel(const Image& img, int c);
 Plane channel(const FImage& img, int c);
 
+// Pixelwise and, or, not (masks of the same size).
 Mask operator&(const Mask& a, const Mask& b);
 Mask operator|(const Mask& a, const Mask& b);
 Mask operator~(const Mask& a);
@@ -59,6 +62,7 @@ Plane min_filter(const Plane& a, int r);
 // Mean / sum over a (2r+1)^2 square, the image reflected at its edges (numpy "reflect").
 Plane box_mean(const Plane& a, int r);
 Plane box_sum(const Plane& a, int r);
+// Grow / shrink a mask by r px (a (2r+1)^2 square).
 Mask dilate(const Mask& m, int r);
 Mask erode(const Mask& m, int r);
 // Grow `seeds` inside `allowed` (8-connected), at most `max_iter` steps.
@@ -70,13 +74,15 @@ Mask reconstruct(const Mask& seeds, const Mask& allowed, int max_iter = 400);
 Plane block_stat_map(const Plane& a, const Mask& valid, int block, const std::function<float(std::vector<float>&)>& fn,
                      float def);
 
+// numpy.median (mean of the two middle values for an even count; NaN if empty).
 float median(std::vector<float>& v);   // reorders v
 double median(std::vector<double>& v);
 float mad(std::vector<float>& v);      // median absolute deviation / 0.674 (a sigma)
 
 // 8-connected components: labels (0 = background, 1..n in raster order of first pixel).
 std::vector<int32_t> label(const Mask& m, int& n);
-// Per component: size across (bounding-box diagonal), area and the mean of `value`.
+// Per component: size across (bounding-box diagonal), area and the mean of `value`,
+// indexed by label (entry 0 is the background).
 struct Components {
     std::vector<double> size, area, mean;
 };

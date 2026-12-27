@@ -26,6 +26,8 @@ void check_rotation(int r) {
 
 namespace {
 
+// The scanner settings for a job. Only previews are inverted by the scanner; scans of
+// negatives stay uninverted and are converted in software.
 ScanSettings settings_for(const ScanJob& j) {
     ScanSettings s;
     s.preview = j.preview;
@@ -45,6 +47,7 @@ ScanSettings settings_for(const ScanJob& j) {
     return s;
 }
 
+// Metering and depth for run_scan(); a given exposure is used as it is, not metered.
 RunOptions run_options_for(const ScanJob& j) {
     RunOptions r;
     r.meter = j.meter && !j.exposure;
@@ -55,6 +58,8 @@ RunOptions run_options_for(const ScanJob& j) {
     return r;
 }
 
+// The exposure per channel as written into the TIFF description, "{1: 1200, 2: ...}"
+// (the shape of the Python dict the Python tools write).
 std::string exposure_repr(const Geometry& g) {
     std::string s = "{";
     bool first = true;

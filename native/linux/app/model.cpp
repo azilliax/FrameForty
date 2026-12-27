@@ -1,4 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-only
+// The Linux app's state and jobs (see model.hpp): settings, the engine calls on job threads,
+// batch scanning and the list of recent scans.
 #include "model.hpp"
 
 #include <glib.h>
@@ -28,6 +30,7 @@ std::string stem_of(const std::string& name) {
 std::string lower(const std::string& s) { return take(g_utf8_strdown(s.c_str(), -1)); }
 bool ends_with(const std::string& s, const char* e) { return g_str_has_suffix(s.c_str(), e); }
 
+// The names of the files in `folder` (none if it can't be read).
 std::vector<std::string> names_in(const std::string& folder) {
     std::vector<std::string> out;
     if (GDir* d = g_dir_open(folder.c_str(), 0, nullptr)) {
@@ -37,6 +40,7 @@ std::vector<std::string> names_in(const std::string& folder) {
     return out;
 }
 
+// ~/.config/frameforty/settings.ini (or XDG_CONFIG_HOME's).
 std::string settings_path() {
     return take(g_build_filename(g_get_user_config_dir(), "frameforty", "settings.ini", nullptr));
 }
@@ -51,6 +55,7 @@ std::string fresh_preview_path() {
     return join(dir, "preview.png");
 }
 
+// The name when none is given: scan_YYYYMMDD_HHMMSS.
 std::string default_name() {
     GDateTime* now = g_date_time_new_now_local();
     std::string s = take(g_date_time_format(now, "scan_%Y%m%d_%H%M%S"));
@@ -64,6 +69,7 @@ struct ProgressContext {
     std::function<void(const std::string&, double)> report;
 };
 
+// cs_progress_fn, on the job's thread: 0 cancels.
 int on_progress(void* ctx, const char* stage, double fraction) {
     auto* p = static_cast<ProgressContext*>(ctx);
     if (p->job->cancelled) return 0;
@@ -95,6 +101,8 @@ Model::Model() {
         const char* pictures = g_get_user_special_dir(G_USER_DIRECTORY_PICTURES);
         folder = pictures ? join(pictures, "FrameForty") : join(join(g_get_home_dir(), "Pictures"), "FrameForty");
     }
+    // The engine logs from any thread; lines are added on the main thread. The model is never
+    // deleted, so `this` stays valid.
     cs_set_log_callback(
         [](void* ctx, int level, const char* message) {
             auto* m = static_cast<Model*>(ctx);
@@ -103,6 +111,7 @@ Model::Model() {
         this);
 }
 
+// Writes the settings kept between launches (not during a snapshot run).
 void Model::save_settings() {
     if (!save_) return;
     std::string path = settings_path(), dir = take(g_path_get_dirname(path.c_str()));
@@ -134,6 +143,7 @@ void Model::use_for_session(bool sim, bool strip, const std::string& scan_folder
     if (!scan_folder.empty()) folder = scan_folder;
 }
 
+// Adds a line to the log, keeping the last 2000, and passes it to the window.
 void Model::append(int level, const std::string& text) {
     log.push_back({level, text});
     if (log.size() > 2000) log.pop_front();
@@ -142,6 +152,8 @@ void Model::append(int level, const std::string& text) {
 
 // ------------------------------------------------------------------ engine plumbing
 
+// The scanner to use: USB, or the simulator (a slide, or a strip in the SA-21). The simulator is
+// an LS-40 unless COOLSCAN_SIM_MODEL (read by the engine) says LS-50 or LS-5000.
 cs_connection Model::connection() const {
     cs_connection c{};
     c.simulate = simulate;
@@ -181,6 +193,8 @@ void Model::run(const std::string& title, Work work, std::function<void()> then)
     }).detach();
 }
 
+// Asks the running job to stop: the engine sees it at its next progress call, a batch also
+// between polls.
 void Model::cancel() {
     if (!job_) return;
     job_->cancelled = true;
@@ -205,11 +219,14 @@ void Model::failed(int rc, const std::string& message) {
     if (error) error(title, text);
 }
 
-// One short line, e.g. "LS-40 ED · SA-21 strip · film loaded"; firmware and focus go to the log.
+// The slide mount adapter's name for a scanner name; "" (none found yet) counts as the LS-40.
 std::string Model::mount_adapter_for(const std::string& scanner) {
     return scanner.empty() || scanner.find("LS-40") != std::string::npos ? "MA-20" : "MA-21";
 }
 
+// After a check found the scanner: notes its maximum resolution and slide mount adapter, and
+// makes the Device Status line, e.g. "LS-40 ED · SA-21 strip · film loaded"; firmware and
+// focus go to the log.
 void Model::set_status(const cs_status& s) {
     std::string scanner = s.scanner, name = s.adapter_name;
     if (s.max_dpi > 0) max_dpi = s.max_dpi;
@@ -226,6 +243,7 @@ void Model::set_status(const cs_status& s) {
 
 // ------------------------------------------------------------------ actions
 
+// Asks the scanner what it is and what's in it, for Device Status and the menus.
 void Model::check() {
     auto conn = connection();
     run("Check", [this, conn](const std::shared_ptr<Job>&) {
@@ -244,6 +262,8 @@ void Model::check() {
 void Model::load() { simple("Load", cs_load); }
 void Model::eject() { simple("Eject", cs_eject); }
 
+// Runs an engine call that takes only the connection and an error buffer (eject, load); if it
+// worked, checks again once the job has ended (check() does nothing while busy).
 void Model::simple(const std::string& title, int (*call)(const cs_connection*, char*, int)) {
     auto conn = connection();
     auto ok = std::make_shared<bool>(false);
@@ -257,6 +277,8 @@ void Model::simple(const std::string& title, int (*call)(const cs_connection*, c
         [this, ok] { if (*ok) check(); });  // look again: film loaded or not
 }
 
+// The current settings for a scan or preview. A preview never processes, and with Auto it
+// looks at the film as a slide.
 ScanParams Model::scan_params(bool preview) const {
     ScanParams p;
     p.preview = preview;
@@ -298,6 +320,7 @@ int Model::run_scan(const std::shared_ptr<Job>& job, const cs_connection& c, con
     return cs_scan(&c, &r, on_progress, &ctx, &result);
 }
 
+// A job's end: shows the picture it made, or the error (none when cancelled).
 void Model::finish(int rc, const cs_scan_result& result) {
     std::string path = result.show_path, err = result.error;
     on_main([this, rc, path, err] {
@@ -309,6 +332,8 @@ void Model::finish(int rc, const cs_scan_result& result) {
     });
 }
 
+// Scans (or previews) what's in the scanner with the current settings. A scan goes in the
+// folder under the Name, or a dated name, made unique.
 void Model::scan(bool preview) {
     if (busy) return;
     std::string out;
@@ -362,6 +387,7 @@ void Model::process_file(const std::string& path) {
 
 // ------------------------------------------------------------------ batch scanning
 
+// Scanner > Batch Scan Slides: on starts watching for slides, off stops.
 void Model::set_batch(bool on) {
     if (on) start_batch();
     else if (batch) cancel();
@@ -396,6 +422,8 @@ void Model::start_batch() {
         });
 }
 
+// The batch's job thread: checks the adapter, then polls the scanner about once a second
+// (cs_media_check) and scans each slide put in, until cancelled or something fails.
 void Model::batch_loop(const std::shared_ptr<Job>& job, cs_connection conn, ScanParams p, const std::string& dir,
                        const std::string& n) {
     auto say = [&](const char* text) {
@@ -519,8 +547,9 @@ std::string unique_name(const std::string& name, const std::string& folder) {
     return name + "-" + std::to_string(k);
 }
 
-// Pictures worth showing: finished scans; not the infrared or mask files, and not a raw scan
-// whose finished picture (NAME_final) is there too.
+// Lists the folder's pictures again, newest first, at most 60. Pictures worth showing: finished
+// scans; not the infrared or mask files, and not a raw scan whose finished picture (NAME_final)
+// is there too.
 void Model::refresh_files() {
     auto names = names_in(folder);
     std::set<std::string> stems;
@@ -545,6 +574,7 @@ void Model::refresh_files() {
     if (files_changed) files_changed();
 }
 
+// Puts a picture in the viewer.
 void Model::show(const std::string& path) {
     shown = path;
     if (files_changed) files_changed();

@@ -61,6 +61,7 @@ def max_filter(a: np.ndarray, r: int) -> np.ndarray:
 
 
 def min_filter(a: np.ndarray, r: int) -> np.ndarray:
+    """Square (2r+1)^2 minimum filter."""
     return -max_filter(-a, r)
 
 
@@ -77,16 +78,19 @@ def box_mean(a: np.ndarray, r: int) -> np.ndarray:
 
 
 def box_sum(a: np.ndarray, r: int) -> np.ndarray:
+    """Sum over a (2r+1)^2 square (float32), edges reflected."""
     return box_mean(a, r) * float((2 * r + 1) ** 2)
 
 
 def dilate(mask: np.ndarray, r: int) -> np.ndarray:
+    """Grow a boolean mask by r px (square)."""
     if r <= 0:
         return mask.copy()
     return max_filter(mask.view(np.uint8), r).astype(bool)
 
 
 def erode(mask: np.ndarray, r: int) -> np.ndarray:
+    """Shrink a boolean mask by r px (square)."""
     return ~dilate(~mask, r)
 
 
@@ -125,15 +129,16 @@ def reconstruct(seeds: np.ndarray, allowed: np.ndarray, max_iter: int = 400) -> 
 
 @dataclass
 class DustParams:
+    """Tuning of the infrared dust detection; depths and noise are in natural-log units."""
     window: int = 20          # closing radius in px: marks narrower than 2*window+1 are found
     seed_sigma: float = 7.0   # seed: depth > seed_sigma * local noise ...
     seed_min: float = 0.25    # ... and > this many log units (0.25 = IR cut by ~22%)
     grow_sigma: float = 3.0   # grow into pixels with depth > grow_sigma * noise ...
     grow_min: float = 0.07    # ... and > this
     grow_px: int = 2          # extra dilation of the final mask (soft edges, RGB/IR blur difference)
-    film_level: float = 0.25  # IR below this fraction of the film median counts as mount/frame
+    film_level: float = 0.25  # IR below this fraction of its 75th percentile counts as mount/frame
     edge_margin: int = 0      # px to ignore inside the film edge (0 = window)
-    noise_block: int = 128
+    noise_block: int = 128    # px: block size of the local noise estimate
 
     @classmethod
     def for_sensitivity(cls, sensitivity: float = 1.0) -> "DustParams":
@@ -151,6 +156,7 @@ class DustParams:
 
 @dataclass
 class DustResult:
+    """What detect_dust() found."""
     mask: np.ndarray          # bool, pixels that were corrected
     depth: np.ndarray         # float32, log depth below the local IR envelope
     film: np.ndarray          # bool, film area (outside the mount)
@@ -158,6 +164,7 @@ class DustResult:
 
     @property
     def fraction(self) -> float:
+        """Share of the film area that was corrected (0..1)."""
         f = self.film.sum()
         return float(self.mask.sum() / f) if f else 0.0
 

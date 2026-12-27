@@ -13,7 +13,7 @@
 namespace cs {
 
 struct OpenOptions {
-    bool simulate = false;
+    bool simulate = false;           // the simulated scanner (`sim`) instead of USB
     SimOptions sim;
     bool trace = false;              // log every USB transfer (Debug level)
     std::optional<int> read_kb;      // KiB per image READ (0 = one line per READ)
@@ -21,10 +21,15 @@ struct OpenOptions {
     bool quiet = false;              // don't log which scanner is used (status polls)
 };
 
+// Connects and runs Coolscan::open (INQUIRY, adapter, MODE SELECT, reservation): ready for
+// any job. Throws DeviceNotFound, TransportError or CoolscanError.
 std::unique_ptr<Coolscan> open_scanner(const OpenOptions& o);
 // Only the connection: no INQUIRY, MODE SELECT or reservation (for quick status polls).
 std::unique_ptr<Coolscan> connect_scanner(const OpenOptions& o);
 
+// target: where the highlights go (share of full scale); pct: the percentile taken as the
+// highlights; start_factor, max_factor: the first try's exposure and the most allowed, as
+// factors on the base exposure; tries: quick scans before giving up.
 struct MeterOptions {
     double target = 0.90, pct = 99.9, start_factor = 0.35, max_factor = 4.0;
     int tries = 4;
@@ -42,9 +47,9 @@ std::array<double, 3> meter_exposure(Coolscan& cs, const ScanSettings& base, con
 Image read_scan(Coolscan& cs, ScanSettings& s, Geometry* g_out = nullptr, const Progress& progress = nullptr);
 
 struct RunOptions {
-    bool meter = true;
+    bool meter = true;                  // meter first (not with the scanner's ae / aewb)
     std::optional<bool> meter_balance;  // none: on when colour correction is on
-    bool color = false;
+    bool color = false;                 // colour correction is on
     int depth = 0;                      // 0 = the scanner's maximum, 8 = 8-bit
     double exposure_ev = 0.0;           // adjustment in stops, after metering (or of a given exposure)
 };
