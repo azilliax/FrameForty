@@ -89,7 +89,6 @@ def test_cli_process_bw_removes_dust_without_ir(tmp_path):
     raw = tmp_path / "bw.tif"
     tifffile.imwrite(str(raw), np.clip(neg, 0, 65535).astype(np.uint16), photometric="rgb")
     assert cli.main(["process", str(raw), "--save-mask"]) == 0
-    mask = tifffile.imread(str(tmp_path / "bw_final_mask.png")) if False else None
     from PIL import Image
     mask = np.asarray(Image.open(tmp_path / "bw_final_mask.png")) > 0
     assert mask[200:206, 300:306].all()
