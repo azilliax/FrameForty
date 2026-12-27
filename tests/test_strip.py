@@ -103,8 +103,9 @@ def check_rows_match_film(out, where, m):
 def test_joined_pictures_are_continuous_film(dpi):
     """Every row of each joined picture is real film from the expected place, and
     across every seam the rows keep their spacing to within half a row: nothing
-    repeated, nothing missing (the simulator skips 4 units between windows, as the
-    real LS-40 does, so an unregistered end-to-end join would fail at 2900 dpi)."""
+    repeated, nothing missing (the simulator's windows overlap or leave film out
+    between them like the real LS-40's, see StripModel.window_gaps, so an
+    unregistered end-to-end join would fail at 2900 dpi)."""
     sim, cs, m = make()
     s = base_settings(cs)
     lay = survey(cs, s, read_scan)

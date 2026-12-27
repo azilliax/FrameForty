@@ -12,6 +12,7 @@ using System.Text;
 
 namespace FrameForty
 {
+    /// Both halves of the driver change: Run in the app, RunElevated in the elevated copy.
     static class DriverHelper
     {
         /// Returned by Run when the person said No at the administrator prompt.

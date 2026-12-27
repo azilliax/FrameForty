@@ -6,7 +6,9 @@
 #            so the .deb runs on Ubuntu 24.04 and newer
 #
 # Every push: each test job builds the native engine, CLI, engine tests and app, runs the
-# engine tests, then the pytest suite, whose native-against-Python comparisons use the build.
+# engine tests (on Linux also the USB tests), then the pytest suite, whose
+# native-against-Python comparisons use the build. (A branch with an open merge request
+# runs as a merge request pipeline instead.)
 #
 # A tag vVERSION (or vVERSION-SUFFIX, such as v0.6.0-rc1) also builds the disk image, the
 # MSI and the .deb, uploads them to the project's package registry (generic package "frameforty",

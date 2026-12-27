@@ -25,9 +25,11 @@ import webbrowser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlparse
 
-NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$")
-SHOW_EXT = (".png", ".jpg", ".jpeg")
-LIST_EXT = (".tif", ".tiff", ".png", ".jpg", ".jpeg")
+NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$")  # scan names: no paths, no options
+SHOW_EXT = (".png", ".jpg", ".jpeg")                  # files the page may display
+LIST_EXT = (".tif", ".tiff", ".png", ".jpg", ".jpeg")  # files listed in the folder
+# The resolution menu: the LS-40's 2900 dpi divided by 1 to 10 (rounded down), each one a
+# resolution it really scans at (tests/test_resolutions.py checks them).
 DPIS = (2900, 1450, 966, 725, 580, 483, 414, 362, 322, 290)
 
 
@@ -64,11 +66,13 @@ class Job:
         return self.rc is None
 
     def stop(self):
+        """Terminate the command (the page warns that this can leave the scanner hung)."""
         if self.running:
             self.stopped = True
             self.proc.terminate()
 
     def state(self, since: int = 0) -> dict:
+        """The job's state for the page, with the output lines from line `since` on."""
         return dict(action=self.action, running=self.running, rc=self.rc, stopped=self.stopped,
                     lines=self.lines[since:], total=len(self.lines),
                     seconds=round((self.ended or time.time()) - self.started, 1),
@@ -93,6 +97,8 @@ class Job:
 
 
 class App:
+    """The interface's state: the scans folder, the access token and the current job."""
+
     def __init__(self, folder: str, simulate: bool = False, sim_args: list[str] | None = None):
         self.folder = os.path.abspath(folder)
         self.simulate = simulate
@@ -184,6 +190,7 @@ class App:
         raise ValueError(f"unknown action {action!r}")
 
     def start(self, req: dict) -> dict:
+        """Start the job a request asks for; ValueError if one is still running or the request is bad."""
         with self.lock:
             if self.job and self.job.running:
                 raise ValueError("the scanner is busy: wait for the current job to finish")
@@ -201,6 +208,7 @@ class App:
         return path
 
     def files(self) -> list[dict]:
+        """Pictures in the folder and its subfolders (one level), newest first, at most 400."""
         out = []
         for root in [self.folder] + [os.path.join(self.folder, d) for d in sorted(os.listdir(self.folder))
                                      if os.path.isdir(os.path.join(self.folder, d)) and not d.startswith(".")]:
@@ -214,6 +222,7 @@ class App:
 
 
 def make_handler(app: App):
+    """The HTTP request handler class for `app`."""
     page = open(os.path.join(os.path.dirname(__file__), "gui.html"), encoding="utf-8").read()
 
     class Handler(BaseHTTPRequestHandler):
@@ -232,6 +241,7 @@ def make_handler(app: App):
             self.wfile.write(data)
 
         def _authorised(self, q):
+            """Whether the request carries the token (X-Token header, or ?t= in `q`)."""
             tok = self.headers.get("X-Token") or (q.get("t") or [""])[0]
             return secrets.compare_digest(tok, app.token)
 
@@ -282,6 +292,7 @@ def make_handler(app: App):
 
 def serve(folder: str = ".", port: int = 0, browser: bool = True, simulate: bool = False,
           sim_args: list[str] | None = None) -> int:
+    """Run the interface until Ctrl+C; port 0 = any free port. Returns the exit code."""
     app = App(folder, simulate, sim_args)
     httpd = ThreadingHTTPServer(("127.0.0.1", port), make_handler(app))
     url = f"http://127.0.0.1:{httpd.server_address[1]}/?t={app.token}"

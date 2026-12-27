@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-only
 // Windows only (driver_windows.cpp): attach Windows' own WinUSB driver to the scanner, or
-// take it off again. macOS needs no driver; there these aren't built.
+// take it off again. macOS and Linux need no driver; there these aren't built.
 //
 // Install does what Device Manager's "Update driver > Let me pick > Universal Serial Bus
 // devices > WinUsb Device" does: it selects the WinUsb Device driver from Windows' inbox
@@ -19,6 +19,7 @@
 
 namespace cs {
 
+// NoDevice: no Coolscan on USB; None: it has no driver; WinUsb: ready; Other: another driver.
 enum class DriverState { NoDevice, None, WinUsb, Other };
 
 struct DriverStatus {
@@ -28,8 +29,8 @@ struct DriverStatus {
     std::string describe() const;  // one line for people
 };
 
-DriverStatus driver_status();
-bool is_elevated();
+DriverStatus driver_status();  // of the first Coolscan found
+bool is_elevated();            // this process runs with administrator rights
 
 // Each returns a sentence saying what was done (or that nothing needed doing); throws
 // DeviceNotFound if there's no scanner (install) and std::runtime_error on failure.

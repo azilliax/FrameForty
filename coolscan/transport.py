@@ -2,7 +2,8 @@
 
 Talks to the scanner from user space through libusb (via pyusb). No kernel
 driver is needed on macOS; on Windows the device must be bound to WinUSB
-(see README).
+(see README). The product IDs are those of SANE's coolscan3; the Python tools
+have only been used with an LS-40.
 """
 
 from __future__ import annotations
@@ -23,10 +24,12 @@ DEFAULT_TIMEOUT_MS = 30_000  # same as SANE's sanei_usb
 
 
 class TransportError(RuntimeError):
+    """USB access failed (no backend, no scanner, or a transfer error)."""
     pass
 
 
 def _hex(data: bytes, limit: int = 64) -> str:
+    """Hex dump of the first `limit` bytes, for the trace."""
     h = data[:limit].hex(" ")
     return h + (f" ... (+{len(data) - limit} bytes)" if len(data) > limit else "")
 
@@ -77,6 +80,8 @@ class Transport:
 
 
 class UsbTransport(Transport):
+    """The scanner's bulk endpoints through pyusb; the first Coolscan found unless `dev` is given."""
+
     def __init__(self, dev=None, timeout_ms: int = DEFAULT_TIMEOUT_MS, trace: bool = False):
         import usb.core
         import usb.util
@@ -166,6 +171,7 @@ class UsbTransport(Transport):
         return data
 
     def close(self) -> None:
+        """Release the interface and the device (errors ignored)."""
         try:
             self._usb_util.release_interface(self.dev, self.intf.bInterfaceNumber)
         except Exception:

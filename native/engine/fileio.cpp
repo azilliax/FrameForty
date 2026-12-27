@@ -35,7 +35,7 @@ void write_tiff(const std::string& path, const Image& img, const TiffMeta& meta)
     if (img.c != 1 && img.c != 3) throw std::invalid_argument("TIFF: 1 or 3 channels only");
     const int bps = img.bits == 16 ? 2 : 1;
     const size_t row = size_t(img.w) * img.c * bps;
-    const int rows_per_strip = std::max(1, int((1 << 18) / std::max<size_t>(row, 1)));
+    const int rows_per_strip = std::max(1, int((1 << 18) / std::max<size_t>(row, 1)));  // strips of ~256 KiB
     const int nstrips = (img.h + rows_per_strip - 1) / rows_per_strip;
 
     // Layout: header, pixel data, then the extra blocks and the directory.
@@ -45,7 +45,7 @@ void write_tiff(const std::string& path, const Image& img, const TiffMeta& meta)
         throw std::runtime_error("image too large for a classic TIFF");
     Bytes extra;  // after the pixel data
     uint32_t extra_off = data_off + uint32_t(data_len);
-    auto add_extra = [&](const void* p, size_t n) {
+    auto add_extra = [&](const void* p, size_t n) {  // word-aligned, as TIFF requires; returns its offset
         if ((extra_off + extra.size()) & 1) extra.push_back(0);
         uint32_t at = extra_off + uint32_t(extra.size());
         extra.insert(extra.end(), (const uint8_t*)p, (const uint8_t*)p + n);
@@ -74,6 +74,12 @@ void write_tiff(const std::string& path, const Image& img, const TiffMeta& meta)
     if ((extra_off + extra.size()) & 1) extra.push_back(0);
     uint32_t ifd_off = extra_off + uint32_t(extra.size());
 
+    // Directory entries in ascending tag order: 256/257 width/height, 258 bits per sample,
+    // 259 compression (none), 262 photometric (2 RGB, 1 black is zero), 270 description,
+    // 273 strip offsets, 277 samples per pixel, 278 rows per strip, 279 strip byte counts,
+    // 282/283 resolution, 284 planar configuration (chunky), 296 resolution unit (inch),
+    // 34675 ICC profile. Types: 2 ASCII, 3 SHORT, 4 LONG, 5 RATIONAL, 7 UNDEFINED. A value
+    // of 4 bytes or less is stored in the entry itself, otherwise its offset.
     struct Entry { uint16_t tag, type; uint32_t count, value; };
     std::vector<Entry> e;
     e.push_back({256, 4, 1, uint32_t(img.w)});

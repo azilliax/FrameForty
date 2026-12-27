@@ -20,16 +20,19 @@ ctx.scaleBy(x: S, y: S)
 ctx.setShouldAntialias(true)
 ctx.interpolationQuality = .high
 
+// a colour from 0xRRGGBB and an alpha
 func rgb(_ hex: UInt32, _ a: CGFloat = 1) -> CGColor {
     CGColor(srgbRed: CGFloat((hex >> 16) & 0xff) / 255, green: CGFloat((hex >> 8) & 0xff) / 255,
             blue: CGFloat(hex & 0xff) / 255, alpha: a)
 }
+// a closed polygon through the points
 func poly(_ pts: [CGPoint]) -> CGPath {
     let p = CGMutablePath()
     p.addLines(between: pts)
     p.closeSubpath()
     return p
 }
+// fills a path with a linear gradient between two points
 func fill(_ path: CGPath, _ colors: [CGColor], from: CGPoint, to: CGPoint) {
     ctx.saveGState()
     ctx.addPath(path)
@@ -68,7 +71,7 @@ ctx.clip()
 let glow = CGGradient(colorsSpace: cs, colors: [rgb(0x8fb8e0, 0.45), rgb(0x8fb8e0, 0)] as CFArray, locations: nil)!
 ctx.drawRadialGradient(glow, startCenter: P(560, 600), startRadius: 0, endCenter: P(560, 600), endRadius: 430, options: [])
 
-// ---- the scanner, lying flat: front face 460 x 250 (169:93), depth along (190, 150)
+// ---- the scanner, lying flat: front face 460 x 250 (169:93), depth along (200, 150)
 let fx0: CGFloat = 170, fx1: CGFloat = 630, fy0: CGFloat = 330, fy1: CGFloat = 580
 let d = P(200, 150)
 let front = CGRect(x: fx0, y: fy0, width: fx1 - fx0, height: fy1 - fy0)
@@ -134,6 +137,7 @@ ctx.restoreGState()
 let sx0: CGFloat = fx0 + 120, sx1: CGFloat = fx1 - 120  // strip width on the front plane
 let out_ = P(-d.x * 1.9, -d.y * 1.9)                   // how far it comes out (runs off the tile)
 let o = P(0, slotY - 4)
+// a point on the strip: x across it at the slot, t along it (0 at the slot, 1 at the far end)
 func S2(_ x: CGFloat, _ t: CGFloat) -> CGPoint { P(x + out_.x * t, o.y + out_.y * t) }
 let strip = poly([S2(sx0, 0), S2(sx1, 0), S2(sx1, 1), S2(sx0, 1)])
 ctx.saveGState()

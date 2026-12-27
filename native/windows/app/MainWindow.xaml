@@ -9,6 +9,7 @@
         Icon="pack://application:,,,/Resources/FrameForty.ico"
         UseLayoutRounding="True" TextOptions.TextFormattingMode="Display"
         Background="{DynamicResource {x:Static SystemColors.ControlBrushKey}}">
+    <!-- Ctrl+O, F1, Ctrl+Alt+R and Ctrl+Alt+L are bound in MainWindow.xaml.cs -->
     <Window.InputBindings>
         <KeyBinding Gesture="Ctrl+K" Command="{Binding CheckCommand}" />
         <KeyBinding Gesture="Ctrl+P" Command="{Binding PreviewCommand}" />
@@ -144,6 +145,7 @@
                                         <RowDefinition />
                                         <RowDefinition />
                                     </Grid.RowDefinitions>
+                                    <!-- Resolution: the connected scanner's maximum dpi divided by Step (1 to 10) -->
                                     <Label Grid.Row="0" Content="_Resolution" Target="{Binding ElementName=Res}" Padding="0" VerticalAlignment="Center" />
                                     <ComboBox x:Name="Res" Grid.Row="0" Grid.Column="1" ItemsSource="{Binding Resolutions}"
                                               DisplayMemberPath="Label" SelectedValuePath="Value" SelectedValue="{Binding Step}" Margin="0,0,0,6" />

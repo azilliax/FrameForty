@@ -19,12 +19,14 @@ import sys
 
 log = logging.getLogger("coolscan.awake")
 
+# SetThreadExecutionState flags (Windows)
 ES_CONTINUOUS = 0x80000000
 ES_SYSTEM_REQUIRED = 0x00000001
 
 
 @contextlib.contextmanager
 def keep_awake(reason: str = "scanning"):
+    """Context manager: no idle sleep while the block runs; `reason` is only for the log."""
     proc = None
     windows = False
     try:

@@ -144,7 +144,7 @@ private:
         Bytes desc = descriptors();
         if (config == 0) {  // like sanei_usb: make sure a configuration is active
             if (desc.size() < 18 + 9) throw TransportError("Could not read the scanner's USB descriptors.");
-            int value = desc[18 + 5];
+            int value = desc[18 + 5];  // the first configuration's bConfigurationValue
             if (::ioctl(fd_, USBDEVFS_SETCONFIGURATION, &value) < 0)
                 throw TransportError("Could not configure the scanner's USB device: " + errno_text(errno));
             config = value;
@@ -154,7 +154,8 @@ private:
         logf(Level::Debug, "Endpoints: OUT 0x%02x, IN 0x%02x (max packet %d)", out_, in_, mps_);
     }
 
-    // The device descriptor, then every configuration with its interfaces and endpoints.
+    // The device descriptor, then every configuration with its interfaces and endpoints:
+    // what reading a usbfs device node gives.
     Bytes descriptors() {
         Bytes all;
         uint8_t buf[1024];
@@ -167,6 +168,7 @@ private:
     void find_endpoints(const Bytes& d, int config) {
         bool in_config = false, in_intf = false, have_intf = false;
         for (size_t i = 0; i + 2 <= d.size() && d[i] >= 2 && i + d[i] <= d.size(); i += d[i]) {
+            // Descriptor types: 2 configuration, 4 interface, 5 endpoint (bulk: attributes 2).
             int len = d[i], type = d[i + 1];
             if (type == 2 && len >= 9) {
                 in_config = d[i + 5] == config;

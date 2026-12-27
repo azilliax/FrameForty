@@ -7,6 +7,7 @@ using System.Text;
 
 namespace FrameForty
 {
+    /// Read once at launch; every Set writes the whole file again. Used from the UI thread.
     static class Settings
     {
         static readonly string FilePath = Path.Combine(
@@ -42,12 +43,14 @@ namespace FrameForty
             catch (UnauthorizedAccessException) { }
         }
 
+        /// The saved value, or `fallback` if there is none.
         public static string Get(string key, string fallback = null)
         {
             string v;
             return values.TryGetValue(key, out v) ? v : fallback;
         }
 
+        // booleans are saved as "1" and "0"
         public static bool GetBool(string key) { return Get(key) == "1"; }
 
         public static void Set(string key, string value)

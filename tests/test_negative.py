@@ -1,3 +1,5 @@
+"""Negative film: detection, film base, conversion of colour and black-and-white negatives
+(coolscan.negative), on synthetic scans modelled on real LS-40 strip scans."""
 import numpy as np
 import tifffile
 

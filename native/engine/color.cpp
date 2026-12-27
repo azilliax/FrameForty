@@ -42,6 +42,7 @@ std::pair<int, int> longest_run(const std::vector<bool>& flags) {
 }  // namespace
 
 Mask film_window(const FImage& rgb, double level) {
+    // every other row and column (rgb[::2, ::2] in Python), brightest channel
     int h = (rgb.h + 1) / 2, w = (rgb.w + 1) / 2;
     Plane lum(h, w);
     for (int y = 0; y < h; y++)
@@ -79,7 +80,8 @@ Mask picture_area(const FImage& rgb, const Image* ir) {
 }
 
 ColorResult analyse(const FImage& rgb, const Mask& area, const ColorParams& p) {
-    // sample: the area's pixels in raster order, every step-th if there are many
+    // sample: the area's pixels in raster order, every step-th if there are many (the
+    // same pixels as numpy's nonzero()[::step], so the percentiles match)
     std::vector<size_t> idx;
     for (size_t i = 0; i < area.size(); i++)
         if (area.v[i]) idx.push_back(i);
@@ -101,7 +103,7 @@ ColorResult analyse(const FImage& rgb, const Mask& area, const ColorParams& p) {
         res.black[c] = lo;
         res.white[c] = hi;
     }
-    // log levels of the pixels inside (0.01, 0.99) in every channel
+    // log levels of the pixels inside (0.01, 0.99) in every channel (negative; 0 = white)
     std::vector<std::array<double, 3>> L;
     for (size_t k = 0; k < n; k++) {
         std::array<double, 3> v;
@@ -118,6 +120,7 @@ ColorResult analyse(const FImage& rgb, const Mask& area, const ColorParams& p) {
     for (auto& v : L)
         for (int c = 0; c < 3; c++) means[c] += v[size_t(c)];
     for (double& m : means) m /= double(L.size());
+    // grey world in log space: equal mean log level in every channel
     double target = (means[0] + means[1] + means[2]) / 3.0;
     double g[3];
     for (int c = 0; c < 3; c++) g[c] = target / means[c];
@@ -143,6 +146,7 @@ ColorResult analyse(const FImage& rgb, const Mask& area, const ColorParams& p) {
             }
         }
         if (sel < 50) break;
+        // least squares: the gamma that best maps each channel onto the neutral level
         for (int c = 0; c < 3; c++) g[c] = num[c] / std::max(den[c], 1e-12);
         double mg = (means[0] * g[0] + means[1] * g[1] + means[2] * g[2]) / 3.0;
         for (double& x : g) x *= target / mg;  // keep overall brightness
@@ -161,7 +165,7 @@ Image apply_color(const FImage& rgb, const ColorResult& r, const ColorParams& p)
         range[c] = float(r.white[c] - r.black[c]);
         gam[c] = float(r.gamma[c]);
     }
-    auto encode = [](float v) {
+    auto encode = [](float v) {  // linear 0..1 to 16-bit sRGB
         double lin = std::clamp(double(v), 0.0, 1.0);
         double e = lin <= 0.0031308 ? lin * 12.92 : 1.055 * std::pow(lin, 1 / 2.4) - 0.055;
         return uint16_t(std::nearbyint(e * 65535.0));
@@ -172,7 +176,7 @@ Image apply_color(const FImage& rgb, const ColorResult& r, const ColorParams& p)
             float t = (rgb.px[i * rgb.c + size_t(c)] - black[c]) / range[c];
             v[c] = std::pow(std::clamp(t, 0.f, 1.f), gam[c]);
         }
-        if (p.saturation != 1.0) {
+        if (p.saturation != 1.0) {  // around the luminance (Rec. 709 weights)
             float y = 0.2126f * v[0] + 0.7152f * v[1] + 0.0722f * v[2];
             for (float& x : v) x = y + float(p.saturation) * (x - y);
         }

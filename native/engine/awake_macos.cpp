@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-2.0-only
+// macOS: an IOKit power assertion against idle sleep.
 #include "awake.hpp"
 
 #include <CoreFoundation/CoreFoundation.h>

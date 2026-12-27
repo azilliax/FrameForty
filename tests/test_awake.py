@@ -1,3 +1,4 @@
+"""Keeping the computer awake during a scan (coolscan.awake)."""
 import os
 import subprocess
 import sys

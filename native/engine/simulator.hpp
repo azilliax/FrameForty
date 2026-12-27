@@ -15,6 +15,8 @@
 
 namespace cs {
 
+// The host broke the protocol (a transfer out of sequence or of the wrong size), or sent
+// something the simulator doesn't handle.
 struct SimulatorError : std::logic_error {
     using std::logic_error::logic_error;
 };
@@ -54,12 +56,13 @@ struct StripModel {
 
     // "key=value,..." (lists as a:b:c), as the CLIs' hidden --sim-strip-opts takes.
     static StripModel parse(const std::string& opts);
-    int film_end() const;
-    std::vector<std::pair<int, int>> picture_spans() const;
-    int window_start(int k, int height) const;
-    int x_offset(int k) const;
-    double detail(double p, double xu) const;
-    double value(double p, double x, int color) const;  // linear transmission
+    int film_end() const;                                    // where the film ends
+    std::vector<std::pair<int, int>> picture_spans() const;  // [start, end) of each picture
+    int window_start(int k, int height) const;  // where window k (from 1) starts, for slots of `height`
+    int x_offset(int k) const;                  // window k's sideways shift, in scanner units
+    double detail(double p, double xu) const;   // smooth random texture, -1 .. 1
+    // Linear transmission at `p` and `x` (0 .. 1 across) for colour code `color`.
+    double value(double p, double x, int color) const;
 
 private:
     static constexpr int DETAIL_GRID = 30;
@@ -79,10 +82,10 @@ const SimModel* sim_model(const std::string& name);  // nullptr if unknown
 
 struct SimOptions {
     std::string model = "LS-40";      // see SimModel; only the LS-40 takes the SA-21 (strip)
-    bool film = true;
+    bool film = true;                 // film or a slide in
     int n_frames = 1;
-    int busy_polls = 2;
-    double brightness = 1.0;
+    int busy_polls = 2;               // TEST UNIT READYs answered "busy" after a mechanical command
+    double brightness = 1.0;          // of the synthetic slide
     std::array<double, 3> channel_gain{1.0, 1.0, 1.0};
     std::optional<int> film_frames;   // strip adapter: frames that have film (none = all)
     bool past_end_black = false;      // false: "no film" after SCAN (real LS-40 + SA-21), true: black image
@@ -91,6 +94,7 @@ struct SimOptions {
     std::optional<StripModel> strip;  // physical strip in the SA-21 (overrides film_frames)
 };
 
+// The simulated scanner, as a Transport: the protocol layer drives it as it would USB.
 class SimulatedScanner : public Transport {
 public:
     explicit SimulatedScanner(SimOptions o = {});

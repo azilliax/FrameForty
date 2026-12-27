@@ -61,6 +61,7 @@ std::vector<double> row_mean(const Image& img8) {
     return m;
 }
 
+// Brightness (mean 8-bit level) of the empty gate: the brightest uniform row of window 1.
 double gate_level_of(const Image& img8) {
     auto m = row_mean(img8);
     auto u = uniform_rows(img8);
@@ -70,6 +71,7 @@ double gate_level_of(const Image& img8) {
     return best >= 0 ? best : 0.9 * 255;
 }
 
+// Rows that are empty gate: uniform and as bright as the gate.
 std::vector<bool> gate_rows(const Image& img8, double level) {
     auto u = uniform_rows(img8);
     auto m = row_mean(img8);
@@ -77,6 +79,7 @@ std::vector<bool> gate_rows(const Image& img8, double level) {
     return u;
 }
 
+// Brightness (row 10th percentile, 8-bit) of the clearest film that isn't gate.
 double clear_level(const std::vector<Image>& images, double gate) {
     std::vector<double> p;
     for (auto& im : images)
@@ -85,6 +88,7 @@ double clear_level(const std::vector<Image>& images, double gate) {
     return p.empty() ? 0.0 : percentile(p, 99.5);
 }
 
+// Rows of clear film right across (black-and-white gaps and leader): bright, flat, not gate.
 std::vector<bool> clear_rows(const Image& img8, double level, double gate) {
     auto p10 = row_pct(img8, 10), p90 = row_pct(img8, 90);
     std::vector<bool> out(p10.size());
@@ -93,6 +97,7 @@ std::vector<bool> clear_rows(const Image& img8, double level, double gate) {
     return out;
 }
 
+// The lamp's colour as seen through the empty gate (8-bit), from window 1's brightest rows.
 std::array<double, 3> gate_colour(const Image& img8) {
     auto m = row_mean(img8);
     double mx = *std::max_element(m.begin(), m.end());
@@ -110,6 +115,9 @@ std::array<double, 3> gate_colour(const Image& img8) {
     return s;
 }
 
+// Whether the film is black and white: (decision, median chroma against the lamp). Pixels
+// are taken back to linear light (gamma 2.2) and divided by the gate's colour, so the
+// lamp's own tint doesn't count as chroma.
 std::pair<bool, double> monochrome(const std::vector<Image>& images, const std::array<double, 3>& gate_rgb) {
     double gl[3];
     for (int c = 0; c < 3; c++) gl[c] = std::pow(std::max(gate_rgb[size_t(c)], 1.0) / 255.0, 2.2);
@@ -133,6 +141,7 @@ std::pair<bool, double> monochrome(const std::vector<Image>& images, const std::
     return {c < MONO_CHROMA, c};
 }
 
+// Normalised correlation of `rows` rows of A from a0 with as many of B from b0.
 double ncc_rows(const Grid& A, int a0, const Grid& B, int b0, int rows) {
     size_t n = size_t(rows) * A.w;
     const double* a = &A.v[size_t(a0) * A.w];
@@ -155,6 +164,7 @@ double ncc_rows(const Grid& A, int a0, const Grid& B, int b0, int rows) {
     return den > 0 ? sab / den : 0.0;
 }
 
+// Window 1 / 2 overlap from the survey images: (units, correlation); score -1 if one window.
 std::pair<int, double> survey_overlap(const std::vector<Image>& images, int pitch, double unit_mm) {
     if (images.size() < 2) return {0, -1.0};
     double rows_mm = pitch * unit_mm;
@@ -164,7 +174,9 @@ std::pair<int, double> survey_overlap(const std::vector<Image>& images, int pitc
     return {o * pitch, score};
 }
 
-// Band-passed log brightness: fine detail (grain, edges) for registration.
+// Band-passed log brightness: fine detail (grain, edges) for registration. Log makes it
+// independent of gain, and subtracting a local mean (3x3 box minus 17x17 box) removes the
+// brightness gradient of the darkened rows past a window's end.
 struct Detail {
     int h = 0, w = 0;
     std::vector<double> v;
@@ -204,7 +216,8 @@ Detail detail_of(const Image& img, int rows = -1) {
 }
 
 // Whether a block has detail both along and across its rows (grain or picture), not
-// only a straight edge across the film (which matches any other such edge).
+// only a straight edge across the film (which matches any other such edge). Real: grain
+// blocks 1.0-1.3 (across / down), grain with a picture edge 0.25, a straight edge 0.01.
 bool isotropic(const Image& img, double ratio = 0.1) {
     Detail d = detail_of(img);
     double across = 0, down = 0;
@@ -225,7 +238,10 @@ Image crop(const Image& img, int y0, int y1, int x0, int x1) {
     return o;
 }
 
-// How far window k's start lies before window k-1's end, on film grain at full resolution.
+// How far window k's start lies before window k-1's end, on film grain at full resolution
+// (negative: it starts after that end). Scans the last OVERLAP12_MAX units of window k-1
+// (plus LAST_WINDOW_LIMIT past its end, which it still captures) and window k's first
+// rows, and looks for blocks of window k in window k-1; the best isotropic block wins.
 struct Located {
     int units = 0, dx = 0;
     double score = -1.0;
@@ -415,7 +431,8 @@ std::pair<int, int> metering_rows(const Layout& lay, const Picture& pic, const P
     int lo = part.ymin, hi = std::min(part.ymax, lay.window_height - 1);
     const SurveyWindow* w = lay.window(part.window);
     if (w && lay.gate_level) {
-        // rows with gate in any part: the strip's end isn't cut straight
+        // rows with gate in any part: the strip's end isn't cut straight (real 2026-12-12:
+        // metered on such rows, a frame got half the exposure it needed)
         auto g = gate_rows(w->image, lay.gate_level);
         auto p90 = row_pct(w->image, 90);
         for (size_t y = 0; y < g.size(); y++) g[y] = g[y] || p90[y] >= GATE_LEVEL * lay.gate_level;
@@ -442,6 +459,7 @@ std::vector<Part> plan(const Layout& lay, const Picture& pic, int margin, int re
     int a = pic.start - margin, b = pic.end + margin;
     std::vector<Part> parts;
     int covered = a;
+    // Only windows the survey found film in: past them the scanner reports no film.
     std::optional<int> last_film;
     for (auto& w : lay.windows) last_film = std::max(last_film.value_or(w.index), w.index);
     for (int k = 1;; k++) {
@@ -458,6 +476,8 @@ std::vector<Part> plan(const Layout& lay, const Picture& pic, int margin, int re
                 lo = std::max(ws, covered - register_rows);
                 tol = lay.windows.empty() ? 20 : 2 * lay.windows[0].pitch;  // survey accuracy
             }
+            // a whole number of rows before the window's end, so the rows on both sides of an
+            // end-to-end join are on one grid
             if (hi == we && pitch > 1) lo = std::max(ws, hi - ceil_div(hi - lo, pitch) * pitch);
             Part p;
             p.window = k;
@@ -471,7 +491,8 @@ std::vector<Part> plan(const Layout& lay, const Picture& pic, int margin, int re
         }
     }
     if (parts.empty()) throw std::runtime_error(strf("picture %d is outside the scanned windows", pic.number));
-    // A part that runs to its window's end is extended so the join has an overlap to register on.
+    // A part that runs to its window's end is extended so the join has an overlap to register on
+    // (windows 3, ... overlap by only ~WINDOW_OVERLAP units on their own).
     for (size_t j = 0; j + 1 < parts.size(); j++)
         if (parts[j].ymax == lay.window_height - 1) {
             parts[j].ymax += END_EXTENSION;
@@ -484,10 +505,13 @@ std::vector<Part> plan(const Layout& lay, const Picture& pic, int margin, int re
         Part& p = parts.back();
         p.ymax = lay.window_height - 1 + LAST_WINDOW_LIMIT;
         p.cut_end = std::max(0, b - (end + LAST_WINDOW_LIMIT));
+        // The survey only sees up to the window's end: a picture that reaches it may go on.
         int pitch_s = lay.windows.empty() ? 10 : lay.windows.back().pitch;
         p.open_end = pic.end >= end - 2 * pitch_s;
         return parts;
     }
+    // The last window couldn't be located: stop LAST_WINDOW_LIMIT units past the previous
+    // window's end instead of joining it on at a guessed position.
     if (parts.size() > 1 && lay.unlocated.count(parts.back().window) &&
         parts[parts.size() - 2].ymax >= lay.window_height - 1) {
         Part& prev = parts[parts.size() - 2];
@@ -502,6 +526,8 @@ std::vector<Part> plan(const Layout& lay, const Picture& pic, int margin, int re
 // ---------------------------------------------------------------- registration and joining
 
 Registration register_parts(const Image& prev, const Image& next, int pred, int search, int xsearch) {
+    // A fixed-size block from the start of `next` is slid along `prev`: correlating
+    // overlaps of different lengths would favour short ones.
     int block = std::min(pred - search, next.h);
     if (block < 3) return {pred, 0, -1.0};
     Detail a = detail_of(prev), b = detail_of(next, block);
@@ -565,6 +591,9 @@ Registration register_parts(const Image& prev, const Image& next, int pred, int 
     return best;
 }
 
+// Past what its slot captures, the real scanner repeats the last line (with fresh noise).
+// Smear rows match the last row in mean brightness (within 0.3%) and in detail along the
+// row (high-passed correlation 0.9 or more); at least 4 rows count as smear.
 int smear_start(const Image& img, int first) {
     int x0 = img.w / 10, x1 = img.w - img.w / 10, n = x1 - x0;
     auto rowv = [&](int y) {
@@ -668,6 +697,9 @@ Image join(std::vector<std::pair<Part, Image>> pieces, int pitch, int window_hei
         int stop = prev.h - o;
         int nominal = std::max(0, ceil_div(window_height - prev_part.ymin, pitch));
         if (stop > nominal && o > 0) {
+            // Light lost past the end grows with the distance d (units): f(d) = 1 - rate * d.
+            // The rate per channel is estimated from the first overlap rows, where both
+            // windows show the same film.
             int W = img.w, m = std::abs(dx) + std::max(4, W / 10);
             std::vector<std::vector<double>> rates(static_cast<size_t>(C));
             int nr = 0;

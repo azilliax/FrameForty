@@ -8,19 +8,26 @@ using System.Text;
 
 namespace FrameForty
 {
+    /// The engine's calls and structs. The [StructLayout(Sequential)] structs below mirror
+    /// capi.h's field for field, in the same order and with the same array sizes: a change
+    /// to a struct in capi.h must be made here too, or the engine reads the wrong fields.
     static class Engine
     {
         const string Dll = "frameforty-engine.dll";
 
+        // capi.h's CS_* return codes and log levels
         public const int OK = 0, ERROR = 1, CANCELLED = 2, NO_FILM = 3, NOT_FOUND = 4;
         public const int LOG_DEBUG = 0, LOG_INFO = 1, LOG_WARNING = 2, LOG_ERROR = 3;
 
+        /// cs_log_fn: called on any thread, the engine's own included.
         [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
         public delegate void LogFn(IntPtr ctx, int level, IntPtr message);
 
+        /// cs_progress_fn: called on the job's thread; return 0 to cancel.
         [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
         public delegate int ProgressFn(IntPtr ctx, IntPtr stage, double fraction);
 
+        /// cs_connection: the scanner on USB, or the simulator.
         [StructLayout(LayoutKind.Sequential)]
         public struct Connection
         {
@@ -30,6 +37,7 @@ namespace FrameForty
             public int sim_slide_feed;   // simulator: slides come and go (batch scanning)
         }
 
+        /// cs_status. The char arrays come as byte arrays of UTF-8, read with FromUtf8.
         [StructLayout(LayoutKind.Sequential)]
         struct NativeStatus
         {
@@ -41,6 +49,7 @@ namespace FrameForty
             [MarshalAs(UnmanagedType.ByValArray, SizeConst = 512)] public byte[] error;
         }
 
+        /// cs_scan_request; the strings are UTF-8 copies made with ToUtf8 and freed after the call.
         [StructLayout(LayoutKind.Sequential)]
         struct ScanRequest
         {
@@ -52,6 +61,7 @@ namespace FrameForty
             public int slides_only;
         }
 
+        /// cs_media.
         [StructLayout(LayoutKind.Sequential)]
         struct NativeMedia
         {
@@ -60,6 +70,7 @@ namespace FrameForty
             [MarshalAs(UnmanagedType.ByValArray, SizeConst = 512)] public byte[] error;
         }
 
+        /// cs_process_request.
         [StructLayout(LayoutKind.Sequential)]
         struct ProcessRequest
         {
@@ -67,6 +78,7 @@ namespace FrameForty
             public int dust, color, film, proof;
         }
 
+        /// cs_scan_result.
         [StructLayout(LayoutKind.Sequential)]
         struct NativeResult
         {
@@ -96,6 +108,7 @@ namespace FrameForty
         [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
         static extern int cs_process(ref ProcessRequest r, ProgressFn progress, IntPtr ctx, IntPtr result);
 
+        // capi.h's CS_DRIVER_*: what driver the scanner has
         public const int DRIVER_NO_DEVICE = 0, DRIVER_NONE = 1, DRIVER_WINUSB = 2, DRIVER_OTHER = 3, DRIVER_NOT_NEEDED = 4;
 
         [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
@@ -116,6 +129,7 @@ namespace FrameForty
             return rc;
         }
 
+        /// True when this process has administrator rights.
         public static bool IsElevated() { return cs_is_elevated() != 0; }
 
         /// OK, NOT_FOUND or ERROR; `message` says what was done or what went wrong.
@@ -127,6 +141,7 @@ namespace FrameForty
             return rc;
         }
 
+        /// As DriverInstall, taking the driver off.
         public static int DriverRemove(out string message)
         {
             var b = new byte[1024];
@@ -137,6 +152,7 @@ namespace FrameForty
 
         // ------------------------------------------------------------------ results
 
+        /// cs_status in .NET terms (see capi.h for the fields).
         public sealed class Status
         {
             public string Scanner, Firmware, Adapter, AdapterName, Error;
@@ -144,6 +160,7 @@ namespace FrameForty
             public int Focus, MaxDpi, MinDpi, MaxBits, Frames;
         }
 
+        /// cs_scan_result in .NET terms: the picture to show, the files written (one per line), the film found.
         public sealed class ScanResult
         {
             public string ShowPath, Files, Film, Error;
@@ -154,14 +171,18 @@ namespace FrameForty
 
         static LogFn logFn;  // kept here: the engine holds on to it for the whole run
 
+        /// Sends the engine's log to `onMessage`, on whatever thread the engine logs from.
         public static void SetLogCallback(Action<int, string> onMessage)
         {
             logFn = (ctx, level, message) => onMessage(level, FromUtf8(message));
             cs_set_log_callback(logFn, IntPtr.Zero);
         }
 
+        /// Also logs the engine's debug messages.
         public static void SetVerbose(bool on) { cs_set_verbose(on ? 1 : 0); }
 
+        /// Asks the scanner what it is and what's in it. The engine fills a zeroed native
+        /// buffer, which is then copied out (as with the media check and the results below).
         public static int Check(Connection c, out Status status)
         {
             IntPtr buf = AllocZeroed(Marshal.SizeOf(typeof(NativeStatus)));
@@ -201,6 +222,7 @@ namespace FrameForty
         /// Keeps the PC from idle-sleeping (a whole batch of slides, between scans too).
         public static void KeepAwake(bool on) { cs_keep_awake(on ? 1 : 0); }
 
+        /// Eject Film; `error` says why not.
         public static int Eject(Connection c, out string error)
         {
             var err = new byte[512];
@@ -209,6 +231,7 @@ namespace FrameForty
             return rc;
         }
 
+        /// Load Film; `error` says why not.
         public static int Load(Connection c, out string error)
         {
             var err = new byte[512];
@@ -217,20 +240,23 @@ namespace FrameForty
             return rc;
         }
 
+        /// What to scan (cs_scan_request, less what the app doesn't use).
         public sealed class ScanOptions
         {
             public bool Preview;
             public int Dpi;          // 0: default
             public int Film = -1;    // -1 detect, 0 slide, 1 negative
-            public int Rotate;
+            public int Rotate;       // degrees clockwise: 0, 90, 180, 270
             public bool Infrared, Color, Dust, KeepRaw;
             public bool SlidesOnly;  // refuse unless the slide mount adapter ("Mount") is in (batch scanning)
-            public bool StripPreview = true;
+            public bool StripPreview = true;  // a preview with the SA-21 surveys the whole strip
             public double ExposureEv;  // stops on top of the metered exposure
             public string OutPath;
         }
 
-        /// progress(stage, fraction) returns false to cancel.
+        /// Scans or previews. progress(stage, fraction) returns false to cancel; it's called on
+        /// this (the job's) thread. `fn` is kept alive until cs_scan returns, so the GC can't
+        /// collect the delegate the engine is calling.
         public static int Scan(Connection c, ScanOptions o, Func<string, double, bool> progress, out ScanResult result)
         {
             IntPtr outPath = ToUtf8(o.OutPath);
@@ -258,6 +284,7 @@ namespace FrameForty
             }
         }
 
+        /// Processes a saved raw scan into NAME_final.tif, as Scan does with progress.
         public static int Process(string input, bool dust, bool color, int film, Func<string, double, bool> progress,
                                   out ScanResult result)
         {
@@ -291,6 +318,7 @@ namespace FrameForty
             };
         }
 
+        // native memory, zeroed: free it with Marshal.FreeHGlobal
         static IntPtr AllocZeroed(int size)
         {
             IntPtr p = Marshal.AllocHGlobal(size);
@@ -299,6 +327,7 @@ namespace FrameForty
             return p;
         }
 
+        // a NUL-terminated UTF-8 copy in native memory: free it with Marshal.FreeHGlobal
         static IntPtr ToUtf8(string s)
         {
             byte[] b = Encoding.UTF8.GetBytes(s ?? "");
@@ -308,6 +337,7 @@ namespace FrameForty
             return p;
         }
 
+        // a NUL-terminated UTF-8 string from the engine
         static string FromUtf8(IntPtr p)
         {
             if (p == IntPtr.Zero) return "";
@@ -318,6 +348,7 @@ namespace FrameForty
             return Encoding.UTF8.GetString(b);
         }
 
+        // a C char array: UTF-8 up to the first NUL
         static string FromUtf8(byte[] b)
         {
             if (b == null) return "";

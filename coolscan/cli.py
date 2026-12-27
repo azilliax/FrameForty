@@ -1,4 +1,8 @@
-"""Command-line test tool for Nikon Coolscan USB film scanners."""
+"""Command-line test tool for Nikon Coolscan USB film scanners.
+
+Commands: devices, probe, load, eject, reset, preview, scan, strip, process and gui.
+Exit codes: 0 done, 1 no scanner found (devices), 2 error, 3 no film, 130 interrupted.
+"""
 
 from __future__ import annotations
 
@@ -22,6 +26,7 @@ log = logging.getLogger("coolscan")
 
 
 def setup_logging(args) -> None:
+    """Log to stderr (debug with -v) and, with --trace FILE, everything to FILE."""
     root = logging.getLogger()
     root.setLevel(logging.DEBUG)
     con = logging.StreamHandler(sys.stderr)
@@ -38,6 +43,7 @@ def setup_logging(args) -> None:
 
 @contextlib.contextmanager
 def open_scanner(args):
+    """Context manager: an opened Coolscan, the real one on USB or the simulated LS-40."""
     if args.simulate:
         from .simulator import SimulatedLS40
 
@@ -61,6 +67,8 @@ def open_scanner(args):
         if getattr(args, "frame_offset", None):
             # Experimental (2026-12-11): the SA-21's slots look like 4332 units, not
             # SANE's 4351; this lets the hardware test measure the windows with it.
+            # (Since then the strip adapter's default is the slot spacing itself, see
+            # Coolscan.read_adapter; this overrides whichever default applies.)
             log.info("frame offset %d (instead of %d)", args.frame_offset, cs.info.frame_offset)
             cs.info.frame_offset = args.frame_offset
         yield cs
@@ -88,6 +96,7 @@ def _strip_opts(text):
 
 
 def cmd_devices(args) -> int:
+    """`coolscan devices`: list the Coolscans on USB (no scanner is opened)."""
     from .transport import find_devices
 
     try:
@@ -109,6 +118,7 @@ def cmd_devices(args) -> int:
 
 
 def cmd_probe(args) -> int:
+    """`coolscan probe`: identify the scanner and print what it reports."""
     with open_scanner(args) as cs:
         i = cs.info
         print(f"Scanner       : {i.vendor} {i.product} (firmware {i.revision}), model {i.model}")
@@ -133,6 +143,7 @@ def cmd_probe(args) -> int:
 
 
 def cmd_simple(action):
+    """A command that just calls Coolscan.<action>() (eject, load, reset)."""
     def run(args) -> int:
         with open_scanner(args) as cs:
             getattr(cs, action)()  # waits for the mechanics itself
@@ -142,6 +153,7 @@ def cmd_simple(action):
 
 
 def build_settings(args, preview: bool) -> ScanSettings:
+    """ScanSettings from the command-line options."""
     s = ScanSettings(
         preview=preview,
         # Negatives are scanned uninverted and converted in software (coolscan/negative.py):
@@ -179,6 +191,10 @@ def adjust_exposure(rgb, ev: float):
 
 
 def run_scan(cs: Coolscan, s: ScanSettings, args):
+    """Meter (unless an exposure was given), apply --exposure-ev, scan and check the result.
+
+    Returns (img, geometry).
+    """
     i = cs.info
     if not s.preview:
         s.depth = 8 if args.depth == "8" else i.maxbits
@@ -203,6 +219,7 @@ def run_scan(cs: Coolscan, s: ScanSettings, args):
 
 
 def log_clipping(img, full) -> None:
+    """Report clipped highlights per channel; a warning above 0.5% of the picture."""
     clip = clipped_fraction(img, full)
     msg = "Clipped highlights: R %.2f%%, G %.2f%%, B %.2f%%" % tuple(100 * c for c in clip)
     (log.warning if max(clip) > 0.005 else log.info)(msg + (" - consider a lower --exposure" if max(clip) > 0.005 else ""))
@@ -239,11 +256,13 @@ def read_scan(cs: Coolscan, s: ScanSettings):
 
 
 def _out_paths(out: str):
+    """(path without extension, lower-case extension)."""
     base, ext = os.path.splitext(out)
     return base, ext.lower()
 
 
 def cmd_preview(args) -> int:
+    """`coolscan preview`: a low-resolution 8-bit PNG."""
     with open_scanner(args) as cs:
         s = build_settings(args, preview=True)
         img, g = run_scan(cs, s, args)
@@ -260,6 +279,7 @@ STRIP_DEFAULTS = {"pictures": None, "survey_only": False, "survey_dpi": None, "m
 
 
 def cmd_scan(args) -> int:
+    """`coolscan scan`: one window to TIFF; with the SA-21 and no --frame, hands over to `strip`."""
     with open_scanner(args) as cs:
         # With the SA-21 a single window cuts pictures in two (they straddle windows on
         # the real scanner), so `scan` scans whole pictures unless a window was named.
@@ -314,6 +334,7 @@ def save_scan(img, g, info, s, args, out) -> None:
 
 
 def cmd_strip(args) -> int:
+    """`coolscan strip`: survey the strip, then scan each picture whole and join its parts."""
     from dataclasses import replace
 
     from .strip import LAST_WINDOW_LIMIT, join, metering_rows, plan, survey
@@ -505,6 +526,7 @@ PROCESSED_MARKS = ("infrared dust removal", "dust and scratches removed without 
 
 
 def cmd_process(args) -> int:
+    """`coolscan process`: dust removal, negative conversion and colour correction on a raw scan."""
     import tifffile
 
     if not (args.dust or args.color):
@@ -571,6 +593,7 @@ def cmd_process(args) -> int:
 
 
 def cmd_gui(args) -> int:
+    """`coolscan gui`: the local web interface (coolscan/gui.py)."""
     from .gui import serve
 
     sim = []
@@ -587,6 +610,7 @@ def cmd_gui(args) -> int:
 
 # ---------------------------------------------------------------------- parser
 def make_parser() -> argparse.ArgumentParser:
+    """The argument parser for every command."""
     common = argparse.ArgumentParser(add_help=False)
     common.add_argument("--trace", metavar="FILE", help="write a full USB/protocol trace to FILE")
     common.add_argument("-v", "--verbose", action="store_true", help="show debug output")
@@ -615,6 +639,7 @@ def make_parser() -> argparse.ArgumentParser:
     sub.add_parser("reset", parents=[common], help="reset the scanner mechanics").set_defaults(func=cmd_simple("reset"))
 
     def scan_opts(sp, default_dpi, af_default, frames=True):
+        """Options shared by preview, scan and strip."""
         sp.add_argument("-o", "--out", required=True, help="output file")
         sp.add_argument("--dpi", type=int, default=default_dpi, help="resolution (rounded to an integer fraction of the maximum)")
         if frames:
@@ -688,6 +713,7 @@ def make_parser() -> argparse.ArgumentParser:
 
 
 def full_scan_opts(sc, ae: bool = True) -> None:
+    """Options for full scans (scan and strip); `ae` adds the scanner's auto-exposure options."""
     sc.add_argument("--depth", choices=("8", "max"), default="max", help="8-bit or the scanner's full depth stored as 16-bit (default)")
     sc.add_argument("--infrared", action="store_true", help="also capture the infrared channel to <name>_ir.tif")
     sc.add_argument("--samples", type=int, default=1, choices=(1, 2, 4, 8, 16), help="multi-sampling passes")
@@ -706,6 +732,7 @@ def full_scan_opts(sc, ae: bool = True) -> None:
 
 
 def process_opts(sp) -> None:
+    """Dust and colour options, shared by scan, strip and process."""
     sp.add_argument("--sensitivity", type=float, default=1.0,
                     help="dust detection sensitivity: above 1 catches fainter marks, below 1 is more cautious (default 1)")
     sp.add_argument("--save-mask", action="store_true", help="also write the dust mask as <name>_final_mask.png")
@@ -720,8 +747,9 @@ AWAKE_COMMANDS = ("preview", "scan", "strip", "process")
 
 
 def main(argv=None) -> int:
+    """Run the command line; returns the exit code (see the module docstring)."""
     args = make_parser().parse_args(argv)
-    if getattr(args, "dust", False):
+    if getattr(args, "dust", False):  # dust removal needs the infrared channel
         args.infrared = True
     setup_logging(args)
     try:

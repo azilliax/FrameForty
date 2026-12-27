@@ -1,11 +1,11 @@
 # FrameForty
 
-Software to run the **Nikon Coolscan IV ED (LS-40)** film scanner on current computers, with no Nikon software. The app talks to the scanner over USB itself: on macOS it needs no driver at all, on Windows it uses WinUSB, which is part of Windows, and on Linux the kernel's own USB interface.
+Software to run the **Nikon Coolscan IV ED (LS-40)** film scanner on current computers, with no Nikon software. It should also work with the **Coolscan V ED (LS-50)** and **Super Coolscan 5000 ED (LS-5000)**, but those haven't been tested yet (see [Scanners](#scanners)). The app talks to the scanner over USB itself: on macOS it needs no driver at all, on Windows it uses WinUSB, which is part of Windows, and on Linux the kernel's own USB interface.
 
-- **Slides** (MA-20 slide mount adapter) and **film strips** (SA-21 strip adapter: every picture scanned whole, even where it lies across two of the scanner's windows).
+- **Slides** (MA-20 slide mount adapter; MA-21 on the LS-50 and LS-5000) and **film strips** (SA-21 strip adapter: every picture scanned whole, even where it lies across two of the scanner's windows).
 - **Infrared dust removal** for slides and colour negatives; dust and scratch removal from the picture itself for black-and-white film, which blocks infrared.
 - **Colour and fade correction** for slides; **colour and black-and-white negative conversion**, with automatic detection of the film type.
-- Up to 2900 dpi, 16 bits per channel. Each scan is saved as one finished picture (`NAME.tif`, sRGB); **Scanner › Also Keep Raw Scans** keeps the raw scan too, so it can be processed again later.
+- Up to the scanner's full resolution (2900 dpi on the LS-40), 16 bits per channel. Each scan is saved as one finished picture (`NAME.tif`, sRGB); **Scanner › Also Keep Raw Scans** keeps the raw scan too, so it can be processed again later.
 
 ## Status
 
@@ -18,9 +18,27 @@ Software to run the **Nikon Coolscan IV ED (LS-40)** film scanner on current com
 
 The apps share one C++ engine and do the same scanning and processing; they're 5–7 times faster at processing than the Python tools.
 
-- Used with one LS-40 (firmware 1.05). The command layer is ported from SANE's `coolscan3` driver, so the LS-50 and LS-5000 may work too, but they haven't been tried. The apps take the resolutions and the slide adapter's name (MA-21) from whichever scanner is connected, and the simulator can stand in for an LS-50 or LS-5000 with slides (`--sim-model LS-50`, or `COOLSCAN_SIM_MODEL=LS-50` for the apps' simulated scanner); strip scanning on them still needs measuring on a real one.
+- Used with one LS-40 (firmware 1.05); see [Scanners](#scanners) for the other models.
 - The macOS app isn't built for Intel Macs yet: the Intel build compiles but hasn't been run.
 - Neither app is signed with a developer certificate, so macOS and Windows warn the first time (see below).
+
+### Scanners
+
+| Scanner | Connection | Status |
+|---|---|---|
+| **Coolscan IV ED (LS-40)** | USB (`04b0:4000`) | Supported, used with a real one |
+| **Coolscan V ED (LS-50)** | USB (`04b0:4001`) | Should work, **not tested** |
+| **Super Coolscan 5000 ED (LS-5000)** | USB (`04b0:4002`) | Should work, **not tested** |
+| Super Coolscan 4000 ED, 8000 ED, 9000 ED | FireWire | Not supported |
+
+The LS-50 and LS-5000 use the same scanner commands as the LS-40 (the command layer is ported from SANE's `coolscan3` driver, which supports them), and FrameForty reads each scanner's resolution, bit depth and frame size from the scanner itself, so the apps' Resolution menu and Device Status follow whichever is connected. What to expect on them, until someone has tried one:
+
+- **Slides** in the MA-21 slide mount adapter should work, up to 4000 dpi, with dust removal and colour correction. Batch scanning should too.
+- **Film strips** (SA-21) may not come out right: the strip handling uses distances measured on the LS-40.
+- **Their extra features aren't supported yet**: multi-sampling, the SF-210 slide feeder and the SA-30 roll film adapter.
+- The colour and negative processing was tuned on LS-40 scans; it should work on the others, but may need adjusting.
+
+To try the apps or the command line without one, the simulator can be an LS-50 or LS-5000 with slides: `--sim-model LS-50` on the command line, or `COOLSCAN_SIM_MODEL=LS-50` in the environment for the apps' simulated scanner. The FireWire models would need a whole new transport (and the 8000 and 9000 take 120 film), so they're out of reach for now.
 
 ---
 

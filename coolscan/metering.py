@@ -23,7 +23,7 @@ from .protocol import Coolscan, ScanSettings
 
 log = logging.getLogger("coolscan.meter")
 
-DEFAULT_RGB = (1200.0, 1200.0, 1000.0)
+DEFAULT_RGB = (1200.0, 1200.0, 1000.0)  # default exposure per channel, microseconds
 
 
 def looks_empty(img: np.ndarray, full_scale: int) -> bool:
@@ -42,10 +42,12 @@ def clipped_fraction(img: np.ndarray, full_scale: int) -> list[float]:
     frame = rgb.max(axis=2) > full_scale * 0.03  # exclude the black mount
     if not frame.any():
         return [0.0, 0.0, 0.0]
+    # within 1/256 of full scale counts as clipped
     return [float((rgb[..., c][frame] >= full_scale - (full_scale >> 8)).mean()) for c in range(3)]
 
 
 def _quick_scan(cs: Coolscan, base: ScanSettings, rgb: tuple[float, float, float]) -> np.ndarray:
+    """An 8-bit preview at the lowest resolution with exposure `rgb`, uninverted, no AE or autofocus."""
     s = replace(base, preview=True, negative=False, infrared=False, samples_per_scan=1,
                 ae=False, aewb=False, autofocus=False, exposure=1.0, exposure_rgb=rgb,
                 preview_resolution=cs.info.resx_min or None)
@@ -71,7 +73,7 @@ def meter_exposure(cs: Coolscan, base: ScanSettings, *, target: float = 0.90, pe
     for attempt in range(tries):
         rgb = tuple(e * factor for e in ref)
         img = _quick_scan(cs, base, rgb).astype(np.float64)
-        frame = img.max(axis=2) > 255 * 0.03
+        frame = img.max(axis=2) > 255 * 0.03  # 8-bit preview; leave out the black mount
         if frame.sum() < 100:
             log.warning("metering: frame looks empty/black; keeping exposure factor %.2f", factor)
             return rgb

@@ -29,6 +29,12 @@ rows only up to its nominal end where the next window covers the film; the
 darkened extra rows are used for registration only (and, where film is skipped
 between windows, to fill that gap after matching their brightness).
 
+Most of these measurements were made with SANE's window spacing
+(resy_max * 1.5 + 1 = 4351 units). The windows are now spaced at the firmware's own
+slot size (boundaryy, 4332 units: see Coolscan.read_adapter); at that spacing windows
+3 and 4 overlapped the previous one by 23 and 12 units (2026-12-11, WINDOW_OVERLAP),
+and window 5 is located by measurement (LOCATE_WINDOWS).
+
 Positions are in scanner units (1/2900 inch on the LS-40) along the strip, with
 0 at the start of window 1.
 """
@@ -110,6 +116,7 @@ JOIN_MIN_SCORE = 0.3      # band-passed correlation: real joins 0.90-0.97 at 290
 
 @dataclass
 class SurveyWindow:
+    """One window's low-resolution survey scan and where it lies on the strip."""
     index: int           # window ("frame") number, 1-based
     start: int           # position of its first row along the strip (units)
     pitch: int           # units per survey row
@@ -117,21 +124,25 @@ class SurveyWindow:
 
     @property
     def end(self) -> int:
+        """Position just past its last row (units)."""
         return self.start + self.image.shape[0] * self.pitch
 
 
 @dataclass
 class Picture:
+    """A picture found on the strip."""
     number: int
     start: int  # units along the strip
     end: int    # exclusive
 
     def length_mm(self, unit_mm: float) -> float:
+        """Length along the strip in mm (`unit_mm`: size of a scanner unit)."""
         return (self.end - self.start) * unit_mm
 
 
 @dataclass
 class Part:
+    """One scan of a picture: a range of rows from one window (see plan())."""
     window: int
     ymin: int        # units, relative to the window's own start
     ymax: int        # inclusive
@@ -144,6 +155,7 @@ class Part:
 
 @dataclass
 class Layout:
+    """The strip as the survey found it: windows, where they lie, and the pictures."""
     windows: list[SurveyWindow]
     window_height: int  # units
     overlap12: int      # units window 1 overlaps window 2 (0 = none found)
@@ -156,6 +168,7 @@ class Layout:
     last_window: int | None = None  # window where the survey found the strip's end
 
     def window(self, k: int) -> SurveyWindow:
+        """The survey of window k."""
         return next(w for w in self.windows if w.index == k)
 
     def window_start(self, k: int) -> int:
@@ -190,6 +203,7 @@ def gate_level(img8: np.ndarray) -> float:
 
 
 def _row_pct(img8: np.ndarray, q) -> np.ndarray:
+    """Per row, the q-th percentile of grey level over the middle 80% of the width."""
     w = img8.shape[1]
     g = img8[:, w // 10:w - w // 10].astype(np.float64)
     g = g.mean(axis=2) if g.ndim == 3 else g
@@ -248,12 +262,14 @@ def runs(mask: np.ndarray) -> list[tuple[int, int]]:
 
 
 def _gray(img8: np.ndarray) -> np.ndarray:
+    """Grey levels (float) of the middle 80% of the width."""
     w = img8.shape[1]
     c = img8[:, w // 10: w - w // 10].astype(np.float64)
     return c.mean(axis=2) if c.ndim == 3 else c
 
 
 def _ncc(a: np.ndarray, b: np.ndarray) -> float:
+    """Normalised cross-correlation of two equal-sized arrays (-1..1; 0 if either is flat)."""
     a = a - a.mean()
     b = b - b.mean()
     den = float(np.sqrt((a * a).sum() * (b * b).sum()))
@@ -513,6 +529,7 @@ def _detail(img: np.ndarray) -> np.ndarray:
 
 
 def _box(z: np.ndarray, k: int) -> np.ndarray:
+    """Mean over a (2k+1)^2 square, edges repeated (summed-area table)."""
     c = np.cumsum(np.cumsum(np.pad(z, ((k + 1, k), (k + 1, k)), mode="edge"), axis=0), axis=1)
     return (c[2 * k + 1:, 2 * k + 1:] - c[:-2 * k - 1, 2 * k + 1:] - c[2 * k + 1:, :-2 * k - 1]
             + c[:-2 * k - 1, :-2 * k - 1]) / (2 * k + 1) ** 2
@@ -641,7 +658,8 @@ def join(pieces: list[tuple[Part, np.ndarray]], pitch: int, window_height: int, 
         nominal = max(0, -(-(window_height - prev_part.ymin) // pitch))  # rows inside the window
         if stop > nominal and o > 0:
             # Light lost past the end grows with the distance d (units): f(d) = 1 - rate * d
-            # (real: ~0.004-0.005 per unit up to +32). Estimate the rate per channel from
+            # (real: ~0.004-0.005 per unit up to +32 with SANE's 4351 spacing; ~0.0006 with
+            # 4332, see END_FALLOFF). Estimate the rate per channel from
             # the first overlap rows, where both windows show the same film.
             W = img.shape[1]
             m = abs(dx) + max(4, W // 10)
@@ -690,6 +708,7 @@ def join(pieces: list[tuple[Part, np.ndarray]], pitch: int, window_height: int, 
 
 
 def _full(img: np.ndarray) -> int:
+    """Full-scale value of the image's dtype (16- or 8-bit)."""
     return 65535 if img.dtype == np.uint16 else 255
 
 

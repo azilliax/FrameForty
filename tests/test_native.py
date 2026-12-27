@@ -124,7 +124,7 @@ def test_native_process_matches_python(tmp_path, name):
 
 
 def test_native_process_refuses_like_python(tmp_path):
-    """Missing infrared for colour film; --no-color on a negative; nothing to do."""
+    """Missing infrared for colour film; nothing to do (--no-dust --no-color, also with --negative)."""
     rgb, _ = _scenes()["colour_negative"][:2]
     raw = tmp_path / "neg.tif"
     tifffile.imwrite(str(raw), rgb, photometric="rgb")

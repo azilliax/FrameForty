@@ -45,9 +45,11 @@ const char* CSS =
     ".simulated { color: #d46a00; }\n"
     ".log { font-size: smaller; }\n";
 
+// The snapshot hook's settings (see "development aid" below): env("_RUN") is COOLSCAN_SNAPSHOT_RUN.
 const char* env(const char* name) { return g_getenv((std::string("COOLSCAN_SNAPSHOT") + name).c_str()); }
 bool snapshotting() { return env("") != nullptr; }
 
+// The window's widgets and what it shows. One window; used on the main thread only.
 struct Ui {
     GtkApplication* app = nullptr;
     Model* model = nullptr;
@@ -61,8 +63,8 @@ struct Ui {
     GtkWidget *log_view, *log_scroll;
     bool show_recent = false, show_log = false;
     std::string picture_key;  // path and time of the picture in the viewer
-    int picture_request = 0;
-    bool scroll_pending = false, close_when_idle = false;
+    int picture_request = 0;  // the latest viewer load: an older one arriving late is dropped
+    bool scroll_pending = false, close_when_idle = false;  // close_when_idle: quitting, once the job has stopped
 } ui;
 
 // ------------------------------------------------------------------ small helpers
@@ -101,6 +103,7 @@ void set_state(const char* name, bool on) {
     g_simple_action_set_state(G_SIMPLE_ACTION(action(name)), g_variant_new_boolean(on));
 }
 
+// The model's errors, as an alert over the window.
 void show_alert(const std::string& title, const std::string& message) {
     if (snapshotting()) return ui.model->append(CS_ERROR_LEVEL, title + ": " + message);  // none to block the run
     GtkAlertDialog* d = gtk_alert_dialog_new("%s", title.c_str());
@@ -109,12 +112,14 @@ void show_alert(const std::string& title, const std::string& message) {
     g_object_unref(d);
 }
 
+// The path and modification time: a different key means the picture must be loaded again.
 std::string file_key(const std::string& path) {
     GStatBuf st;
     if (path.empty() || g_stat(path.c_str(), &st) != 0) return path;
     return path + "|" + std::to_string(st.st_mtim.tv_sec) + "." + std::to_string(st.st_mtim.tv_nsec);
 }
 
+// The file's name, made valid UTF-8 for showing.
 std::string display_name(const std::string& path) {
     char* s = g_filename_display_basename(path.c_str());
     std::string out = s;
@@ -124,7 +129,6 @@ std::string display_name(const std::string& path) {
 
 // ------------------------------------------------------------------ showing the model
 
-// Everything but the pictures and the log. Called after any change.
 // The Resolution labels for the scanner's maximum; the chosen step stays.
 void label_resolutions(int max) {
     ui.resolution_max = max;
@@ -140,6 +144,7 @@ void label_resolutions(int max) {
     gtk_drop_down_set_selected(GTK_DROP_DOWN(ui.resolution), guint(step - 1));
 }
 
+// Everything but the pictures and the log. Called after any change.
 void refresh() {
     const Model& m = *ui.model;
     if (ui.resolution && m.max_dpi != ui.resolution_max) label_resolutions(m.max_dpi);
@@ -184,6 +189,7 @@ void refresh() {
         on_main([] { if (ui.window && !ui.model->busy) gtk_window_destroy(GTK_WINDOW(ui.window)); });
 }
 
+// Loads the model's shown picture into the viewer, unless it's already there unchanged.
 void show_picture() {
     const std::string& path = ui.model->shown;
     std::string key = file_key(path);
@@ -199,6 +205,7 @@ void show_picture() {
     });
 }
 
+// Rebuilds the strip of recent scans (when it's open), each thumbnail loaded in the background.
 void show_recent() {
     gtk_widget_set_visible(ui.recent, ui.show_recent && !ui.model->files.empty());
     if (!ui.show_recent) return;
@@ -247,6 +254,7 @@ void scroll_log_soon() {
     }, nullptr);
 }
 
+// Adds a line to the log pane, coloured by level, keeping the last 2000.
 void add_log_line(const LogLine& line) {
     GtkTextBuffer* b = gtk_text_view_get_buffer(GTK_TEXT_VIEW(ui.log_view));
     GtkTextIter end;
@@ -267,6 +275,7 @@ void add_log_line(const LogLine& line) {
 
 // ------------------------------------------------------------------ dialogs and windows
 
+// Change…: picks the folder scans are saved in.
 void choose_folder() {
     GtkFileDialog* d = gtk_file_dialog_new();
     gtk_file_dialog_set_title(d, "Choose the folder for scans");
@@ -287,6 +296,7 @@ void choose_folder() {
     g_object_unref(d);
 }
 
+// File > Process a Saved Scan…: picks a raw scan and has the model process it.
 void choose_raw_scan() {
     GtkFileDialog* d = gtk_file_dialog_new();
     gtk_file_dialog_set_title(d, "Choose a raw scan (not a _final, _ir or proof file)");
@@ -327,7 +337,8 @@ void show_folder() {
     g_object_unref(f);
 }
 
-// Short lines standing alone after a blank line (no final full stop) are headings: bold.
+// The Help window (only one: shown again if open), from the built-in Help.txt. Short lines
+// standing alone after a blank line (no final full stop) are headings: bold.
 void show_help() {
     if (ui.help) return gtk_window_present(GTK_WINDOW(ui.help));
     ui.help = gtk_window_new();
@@ -368,6 +379,7 @@ void show_help() {
     gtk_window_present(GTK_WINDOW(ui.help));
 }
 
+// The About dialog: version, icon and the built-in About.txt. Returned for the snapshot hook.
 GtkWidget* show_about() {
     GtkWidget* d = gtk_about_dialog_new();
     GtkAboutDialog* a = GTK_ABOUT_DIALOG(d);
@@ -394,6 +406,7 @@ void stop_and_close() {
     else gtk_window_destroy(GTK_WINDOW(ui.window));
 }
 
+// Closing the window during a job asks first (see stop_and_close).
 gboolean on_close(GtkWindow*, gpointer) {
     if (!ui.model->busy) return FALSE;
     if (ui.close_when_idle) return TRUE;
@@ -417,6 +430,7 @@ gboolean on_signal(gpointer) {  // Ctrl+C in a terminal, or logging out
 
 // ------------------------------------------------------------------ building the window
 
+// A labelled control in the sidebar.
 GtkWidget* row(const char* text, GtkWidget* control) {
     GtkWidget* r = box(GTK_ORIENTATION_HORIZONTAL, 8);
     GtkWidget* l = label(text);
@@ -428,6 +442,7 @@ GtkWidget* row(const char* text, GtkWidget* control) {
     return r;
 }
 
+// A drop-down of `items` that calls `chosen` with the index picked.
 GtkWidget* choice(const char* const* items, guint selected, void (*chosen)(guint)) {
     GtkWidget* d = gtk_drop_down_new_from_strings(items);
     gtk_drop_down_set_selected(GTK_DROP_DOWN(d), selected);
@@ -437,6 +452,7 @@ GtkWidget* choice(const char* const* items, guint selected, void (*chosen)(guint
     return d;
 }
 
+// Device Status, the scan settings, the folder scans are saved in, and Preview and Scan.
 GtkWidget* sidebar() {
     GtkWidget* side = box(GTK_ORIENTATION_VERTICAL, 0);
     gtk_widget_set_size_request(side, 290, -1);
@@ -543,6 +559,7 @@ GtkWidget* sidebar() {
     return side;
 }
 
+// The picture, with its name over its corner, or a hint when there's none.
 GtkWidget* viewer() {
     GtkWidget* over = gtk_overlay_new();
     gtk_widget_add_css_class(over, "viewer");
@@ -570,6 +587,7 @@ GtkWidget* viewer() {
     return over;
 }
 
+// The batch count, the job's progress with Cancel (Stop Batch), and the Recent and Log switches.
 GtkWidget* status_bar() {
     GtkWidget* bar = box(GTK_ORIENTATION_HORIZONTAL, 10);
     margins(bar, 12, 6);
@@ -598,6 +616,7 @@ GtkWidget* status_bar() {
     return bar;
 }
 
+// The strip of recent scans, hidden at launch; filled by show_recent.
 GtkWidget* recent_strip() {
     ui.recent = gtk_scrolled_window_new();
     gtk_scrolled_window_set_policy(GTK_SCROLLED_WINDOW(ui.recent), GTK_POLICY_AUTOMATIC, GTK_POLICY_NEVER);
@@ -608,6 +627,7 @@ GtkWidget* recent_strip() {
     return ui.recent;
 }
 
+// The log, hidden at launch.
 GtkWidget* log_pane() {
     ui.log_view = gtk_text_view_new();
     GtkTextView* v = GTK_TEXT_VIEW(ui.log_view);
@@ -664,6 +684,7 @@ const Item ITEMS[] = {
     {"quit", "<Control>q", [] { gtk_window_close(GTK_WINDOW(ui.window)); }, false},
 };
 
+// The window's actions (win.NAME) from ITEMS, with their shortcuts.
 void add_actions() {
     for (auto& i : ITEMS) {
         GSimpleAction* a = i.toggle ? g_simple_action_new_stateful(i.action, nullptr, g_variant_new_boolean(FALSE))
@@ -682,6 +703,7 @@ void add_actions() {
 
 struct MenuItem { const char *text, *action; };  // no text: a separator
 
+// A menu of the menu bar; a {} item starts a new section (a separator).
 void add_menu(GMenu* bar, const char* title, std::initializer_list<MenuItem> items) {
     GMenu *menu = g_menu_new(), *section = g_menu_new();
     auto end_section = [&] {
@@ -701,6 +723,7 @@ void add_menu(GMenu* bar, const char* title, std::initializer_list<MenuItem> ite
     g_object_unref(menu);
 }
 
+// Once per process: the menu bar, the CSS and the icon.
 void on_startup(GtkApplication* app, gpointer) {
     // GTK took the user's locale: keep "." as the decimal point in the engine's numbers.
     std::setlocale(LC_NUMERIC, "C");
@@ -733,7 +756,8 @@ void on_startup(GtkApplication* app, gpointer) {
 //   COOLSCAN_SNAPSHOT_SHOW     log,recent: open those panes
 //   COOLSCAN_SNAPSHOT_SIMULATE 1: the simulated scanner; "strip": with the SA-21 strip
 //   COOLSCAN_SNAPSHOT_FOLDER   scans go here instead of the saved folder
-//   COOLSCAN_SNAPSHOT_DPI      scan at this resolution
+//   COOLSCAN_SNAPSHOT_DPI      the Resolution step 2900 / this dpi, rounded down (2900, the
+//                              LS-40's maximum: it's set before the scanner is checked), 1 to 10
 //   COOLSCAN_SNAPSHOT_RUN      preview, scan, load, eject, batch (for COOLSCAN_SNAPSHOT_BATCH_SECONDS, default
 //                              10) or close (scan, then close the window during it)
 // None of these change the saved settings. Alerts go to the log instead.
@@ -757,6 +781,9 @@ bool save_snapshot(GtkWidget* w) {  // false: nothing drawn yet
     return drawn;
 }
 
+// Every 200 ms. Step 0: once the launch check is done, start the job. Step 1: wait for it to
+// end (a batch: for its seconds; close: close the window during it), then open the window to
+// draw. Step 2: after 2 seconds, save the picture (trying again while nothing is drawn) and quit.
 gboolean snapshot_step(gpointer) {
     static int step = 0, waited = 0;
     static GtkWidget* target = nullptr;
@@ -791,6 +818,7 @@ gboolean snapshot_step(gpointer) {
 
 // ------------------------------------------------------------------ start
 
+// Builds the window and connects it to the model, then looks for the scanner.
 void on_activate(GtkApplication* app, gpointer) {
     if (ui.window) return gtk_window_present(GTK_WINDOW(ui.window));  // started again: the same window
     ui.app = app;
@@ -798,7 +826,7 @@ void on_activate(GtkApplication* app, gpointer) {
     if (snapshotting()) {
         const char *sim = env("_SIMULATE"), *folder = env("_FOLDER");
         ui.model->use_for_session(sim != nullptr, sim && std::string(sim) == "strip", folder ? folder : "");
-        if (env("_DPI")) ui.model->step = std::max(1, ui.model->max_dpi / std::max(1, std::atoi(env("_DPI"))));
+        if (env("_DPI")) ui.model->step = std::clamp(ui.model->max_dpi / std::max(1, std::atoi(env("_DPI"))), 1, 10);
     }
     ui.window = gtk_application_window_new(app);
     gtk_window_set_title(GTK_WINDOW(ui.window), "FrameForty");

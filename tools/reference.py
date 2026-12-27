@@ -50,6 +50,7 @@ SLIDES = {"batch.tif", "batch2900.tif", "full2.tif", "full2_clean.tif", "full3.t
 
 
 def truth(rel: str) -> str:
+    """The real film type of scan `rel`: "positive", "bw" or "colour"."""
     if rel in SLIDES:
         return "positive"
     if rel.startswith(("bw/", "bw_rev/")):
@@ -58,6 +59,7 @@ def truth(rel: str) -> str:
 
 
 def raw_scans(only: str | None = None) -> list[str]:
+    """Raw scans in the repository folder and one level down (paths relative to it)."""
     out = []
     for f in sorted(glob.glob(os.path.join(ROOT, "*.tif")) + glob.glob(os.path.join(ROOT, "*", "*.tif"))):
         rel = os.path.relpath(f, ROOT)
@@ -70,6 +72,7 @@ def raw_scans(only: str | None = None) -> list[str]:
 
 
 def thumb(img: np.ndarray, k: int = THUMB) -> np.ndarray:
+    """1/k-size thumbnail (block means, float32), always H x W x C."""
     img = img.astype(np.float32)
     if img.ndim == 2:
         img = img[..., None]
@@ -78,6 +81,7 @@ def thumb(img: np.ndarray, k: int = THUMB) -> np.ndarray:
 
 
 def run(rel: str) -> dict:
+    """Process one scan (Python, or the native engine with --native) and summarise the result."""
     import tifffile
     from PIL import Image
 
@@ -118,10 +122,12 @@ def run(rel: str) -> dict:
 
 
 def key(rel: str) -> str:
+    """File name (without .npz) of a scan's thumbnail in reference/."""
     return rel.replace("/", "__").replace(".tif", "")
 
 
 def build(only: str | None) -> int:
+    """Record the reference; returns 1 if any scan's film type is detected wrongly."""
     os.makedirs(REF, exist_ok=True)
     mpath = os.path.join(REF, "manifest.json")
     manifest = json.load(open(mpath)) if os.path.exists(mpath) else {}
@@ -140,6 +146,7 @@ def build(only: str | None) -> int:
 
 
 def check(only: str | None) -> int:
+    """Compare against the reference; returns 1 if any scan differs, 2 if there is none."""
     mpath = os.path.join(REF, "manifest.json")
     if not os.path.exists(mpath):
         print("No reference yet: run `build` first.", file=sys.stderr)

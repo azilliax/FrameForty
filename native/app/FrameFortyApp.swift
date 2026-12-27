@@ -3,6 +3,8 @@
 import AppKit
 import SwiftUI
 
+/// The app: one main window, the Help window, and the menu bar's Scanner menu. One
+/// ScannerModel holds all the state and is shared with every view.
 @main
 struct FrameFortyApp: App {
     @StateObject private var model = ScannerModel()
@@ -56,6 +58,7 @@ struct FrameFortyApp: App {
 /// The About panel and Help window show text files from the app bundle (app/Resources),
 /// so their wording can be changed without touching the code.
 enum AppText {
+    /// The text of `name`.txt from the bundle, or a line saying it's missing.
     static func load(_ name: String) -> String {
         guard let url = Bundle.main.url(forResource: name, withExtension: "txt"),
               let text = try? String(contentsOf: url, encoding: .utf8) else {
@@ -92,6 +95,7 @@ enum AppText {
     }
 }
 
+/// Help > FrameForty Help: opens the Help window (through the environment's openWindow).
 struct HelpMenuItem: View {
     @Environment(\.openWindow) private var openWindow
     var body: some View {
@@ -99,6 +103,7 @@ struct HelpMenuItem: View {
     }
 }
 
+/// A bundled text file (Help), scrollable and selectable, with its headings in bold.
 struct TextFileView: View {
     let name: String
     var body: some View {
@@ -114,6 +119,8 @@ struct TextFileView: View {
     }
 }
 
+/// The main window: the settings sidebar on the left; the picture, recent scans, status bar
+/// and log on the right. Checks for the scanner when it first appears.
 struct ContentView: View {
     @EnvironmentObject var model: ScannerModel
 
@@ -143,6 +150,7 @@ struct ContentView: View {
     }
 }
 
+/// Device Status, the scan settings, the folder scans are saved in, and Preview and Scan.
 struct Sidebar: View {
     @EnvironmentObject var model: ScannerModel
 
@@ -242,6 +250,7 @@ struct Sidebar: View {
     }
 }
 
+/// The picture last scanned, previewed or picked from the recent scans, fitted to the space.
 struct Viewer: View {
     @EnvironmentObject var model: ScannerModel
 
@@ -271,6 +280,7 @@ struct Viewer: View {
     }
 }
 
+/// The strip of recent scans in the folder (newest first, at most 60); a click shows one.
 struct Thumbnails: View {
     @EnvironmentObject var model: ScannerModel
 
@@ -302,6 +312,8 @@ struct Thumbnails: View {
     }
 }
 
+/// The job's stage and progress with Cancel (Stop Batch in a batch), the batch count, and
+/// the switches for the recent scans and the log.
 struct StatusBar: View {
     @EnvironmentObject var model: ScannerModel
 
@@ -337,6 +349,7 @@ struct StatusBar: View {
     }
 }
 
+/// The engine's log, coloured by level, kept scrolled to the newest line.
 struct LogView: View {
     @EnvironmentObject var model: ScannerModel
 
@@ -367,7 +380,8 @@ struct LogView: View {
 /// Development aid: with COOLSCAN_SNAPSHOT=/path/file.png in the environment, the app draws
 /// a window into that PNG a few seconds after launch and quits, to check the layout without
 /// screen-recording permission. COOLSCAN_SNAPSHOT_APPEARANCE = dark / light;
-/// COOLSCAN_SNAPSHOT_WINDOW = help or about (default: the main window).
+/// COOLSCAN_SNAPSHOT_WINDOW = help or about (default: the main window);
+/// COOLSCAN_SNAPSHOT_HEIGHT sets the main window's height (default 860 pt).
 enum Snapshot {
     /// COOLSCAN_SNAPSHOT_BATCH=1 also turns on batch scanning after the launch check, and
     /// COOLSCAN_SNAPSHOT_DELAY sets the seconds before the picture (default 5).

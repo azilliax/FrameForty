@@ -31,11 +31,12 @@ FILM_GAMMA = 0.6       # colour negative film: density per unit log exposure
 BW_GAMMA = 0.65        # black-and-white negative film, typical development
 BASE_UNIFORM = 0.08    # clear film rows: spread / level below this (real: 0.03-0.06)
 BASE_ORANGE = 0.8      # ... and blue below this fraction of red (real base: 0.28; gate: >1)
-BASE_MIN_ROWS = 10
+BASE_MIN_ROWS = 10     # fewer clear rows than this: use the percentile fallback
 
 
 @dataclass
 class NegativeResult:
+    """How the film base was measured, for the processing description."""
     base: tuple          # film base per channel (raw scale)
     base_rows: int       # clear-film rows it was measured on (0: percentile fallback)
 

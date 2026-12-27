@@ -4,19 +4,27 @@ Getting started
 1. Connect the scanner by USB and switch it on. It takes about 30 seconds to get ready after power-on.
 2. The first time only, Windows needs its own WinUSB driver attached to the scanner (see Scanner driver below).
 3. Open FrameForty. It looks for the scanner by itself; Device Status shows the scanner, the adapter and whether film is loaded. Press Check to look again (for example after switching the scanner on).
-4. Insert a slide (MA-20) or a strip (SA-21), choose the film type and settings, then press Preview or Scan.
+4. Insert a slide (MA-20 slide mount adapter; MA-21 on the LS-50 and LS-5000) or a strip (SA-21), choose the film type and settings, then press Preview or Scan.
 
 Scanner driver
 Nikon makes no driver for current Windows, and FrameForty needs none of its own: it uses WinUSB, which is part of Windows. Nothing is downloaded. It has to be attached to the scanner once:
 - When the scanner has no driver, Device Status says so and shows Install Driver…. Press it and say Yes at Windows' administrator prompt. Scanner > Install Scanner Driver… does the same.
 - Scanner > Remove Scanner Driver… takes it off again, for example before using other scanning software. Windows then lists the scanner under Other devices, without a driver, as it was before. FrameForty only removes the WinUSB driver; it leaves any other driver alone.
-To do it by hand instead, in Device Manager (right-click Start > Device Manager): under Other devices, right-click LS-40 ED, choose Update driver > Browse my computer for drivers > Let me pick from a list of available drivers on my computer > Universal Serial Bus devices > Next, choose WinUsb Device on both sides, then Next and Yes. To remove it by hand: right-click the scanner under Universal Serial Bus devices > Uninstall device, then Action > Scan for hardware changes.
+To do it by hand instead, in Device Manager (right-click Start > Device Manager): under Other devices, right-click the scanner (LS-40 ED for the Coolscan IV), choose Update driver > Browse my computer for drivers > Let me pick from a list of available drivers on my computer > Universal Serial Bus devices > Next, choose WinUsb Device on both sides, then Next and Yes. To remove it by hand: right-click the scanner under Universal Serial Bus devices > Uninstall device, then Action > Scan for hardware changes.
+
+Scanners
+FrameForty is made for the Nikon Coolscan IV ED (LS-40), and has been used with one (firmware 1.05).
+The Coolscan V ED (LS-50) and Super Coolscan 5000 ED (LS-5000) use the same scanner commands over USB, so FrameForty should work with them too. Neither has been tested yet:
+- Slides in the MA-21 slide mount adapter should work, up to their full 4000 dpi. The Resolution menu and Device Status follow the scanner that's connected.
+- Film strips (SA-21) may not come out right: FrameForty's strip handling was measured on the LS-40.
+- Their extra features aren't supported yet: multi-sampling, the SF-210 slide feeder and the SA-30 roll film adapter.
+The Super Coolscan 4000 ED, 8000 ED and 9000 ED connect by FireWire, not USB, and aren't supported.
 
 Film
 Auto detects slides, colour negatives and black-and-white negatives from the scan. Choose Slide or Negative to override it.
 
 Scan settings
-- Resolution: 2900 dpi is the scanner's full resolution. Lower resolutions are faster.
+- Resolution: the first choice is the scanner's full resolution: 2900 dpi on the LS-40, 4000 dpi on the LS-50 and LS-5000. Lower resolutions are faster.
 - Rotate: the scanner reads across the film, so landscape pictures come out on their side. Rotate turns the saved files.
 - Remove dust and scratches: on slides and colour negatives, uses the scanner's infrared channel. Black-and-white film blocks infrared, so there dust and scratches are found in the picture itself.
 - Colour correction: sets black and white points and balances the colours (fade correction for old slides). Negatives are always converted to positives.
@@ -32,11 +40,11 @@ Saved in shows the folder; Change… picks another, and Open shows the files in 
 File > Process a Saved Scan… (Ctrl+O) runs dust removal, negative conversion and colour correction again on a raw scan kept with Also Keep Raw Scans; the result is NAME_final.tif.
 
 Batch scanning (slides)
-To scan a pile of slides without touching the computer, use the MA-20 slide mount adapter and turn on Scanner > Batch Scan Slides (Ctrl+B).
+To scan a pile of slides without touching the computer, use the slide mount adapter (MA-20; MA-21 on the LS-50 and LS-5000) and turn on Scanner > Batch Scan Slides (Ctrl+B).
 - FrameForty then watches the scanner. Each slide you put in is scanned with the settings as they were when batch scanning started, then shown. A slide that's already in is scanned straight away.
 - When a slide is done, the bar at the bottom says Take out the slide. Take it out and put in the next. FrameForty waits until the scanner is empty, so a slide is never scanned twice.
 - The settings are locked while batch scanning is on. Files are named as usual: with a Name, NAME.tif, NAME-2.tif, NAME-3.tif and so on; without one, by date and time.
-- It works only with the MA-20. The menu item is available when Device Status shows MA-20 slides (press Check after changing the adapter), and batch scanning stops if another adapter is put in.
+- It works only with the slide mount adapter. The menu item is available when Device Status shows MA-20 slides (MA-21 slides on the LS-50 and LS-5000; press Check after changing the adapter), and batch scanning stops if another adapter is put in.
 - To stop, choose Batch Scan Slides again or press Stop Batch in the bar at the bottom. Stopping during a scan stops that scan too.
 - The computer is kept awake while batch scanning is on, also while it waits for the next slide.
 
@@ -51,7 +59,7 @@ View
 View > Show Recent Scans shows the strip of recent scans below the picture. View > Show Log shows the scanner's messages, which help when something goes wrong. Both are also in the bar at the bottom of the window.
 
 Simulated scanner
-Scanner > Use Simulated Scanner runs the app without a scanner, on a built-in simulated LS-40 with a test slide. Simulated Strip Adapter (SA-21) adds a simulated strip of four negatives.
+Scanner > Use Simulated Scanner runs the app without a scanner, on a built-in simulated LS-40 with a test slide (the scanner FrameForty has been used with). Simulated Strip Adapter (SA-21) adds a simulated strip of four negatives.
 
 Troubleshooting
 - Scanner not found: check the cable and power, wait 30 seconds after power-on, then press Check. A different USB port or cable can help; plug the scanner straight into the computer rather than into a hub or dock.

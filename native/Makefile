@@ -3,7 +3,7 @@
 # Linux: the engine, command-line tool, tests and the GTK 4 app, with g++ or clang++ and
 # GTK's development files (Debian, Ubuntu: libgtk-4-dev and pkg-config). `make cli` and
 # `make test` need no GTK. `make deb` packs the app; icon, dist and release are for macOS.
-#   make          engine + coolscan-native
+#   make          engine, coolscan-native and the app (macOS: build/FrameForty.app; Linux: build/frameforty)
 #   make test     build and run the engine tests
 #   make dist     the app in a disk image: build/dist/ (Apple Silicon; ARCHS="arm64 x86_64" adds Intel)
 #   make release  everything: engine, CLI and app, the engine tests, then the disk image
@@ -47,6 +47,8 @@ PKG_CONFIG  ?= pkg-config
 APP_VERSION  = $(shell sed -n 's:.*CFBundleShortVersionString</key><string>\(.*\)</string>.*:\1:p' app/Info.plist)
 LINUX_OBJ   := $(patsubst linux/app/%.cpp,$(BUILD)/linux/%.o,$(wildcard linux/app/*.cpp))
 
+# The version comes from app/Info.plist, as on the Mac. GDK_VERSION_MAX_ALLOWED 4.10: the
+# compiler warns of any GTK call newer than 4.10, the oldest version the app supports.
 $(BUILD)/linux/%.o: linux/app/%.cpp $(wildcard linux/app/*.hpp engine/*.hpp linux/app/Resources/*) engine/capi.h app/Info.plist
 	@mkdir -p $(dir $@)
 	@$(PKG_CONFIG) --atleast-version=4.10 gtk4 || { echo "GTK 4.10 or newer is needed (Debian, Ubuntu: sudo apt install libgtk-4-dev pkg-config)"; exit 1; }

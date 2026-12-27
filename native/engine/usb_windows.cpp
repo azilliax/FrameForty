@@ -75,6 +75,7 @@ std::vector<Found> coolscans() {
     d.cbSize = sizeof d;
     for (DWORD i = 0; SetupDiEnumDeviceInfo(set, i, &d); i++) {
         std::wstring hw = lower(registry_string(set, d, SPDRP_HARDWAREID));
+        // "&mi_": one interface of a composite device, not the device itself.
         if (hw.find(L"vid_04b0&pid_") == std::wstring::npos || hw.find(L"&mi_") != std::wstring::npos) continue;
         uint16_t pid = uint16_t(std::wcstoul(hw.substr(hw.find(L"pid_") + 4, 4).c_str(), nullptr, 16));
         if (!product_name(pid)) continue;

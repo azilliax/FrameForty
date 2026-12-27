@@ -26,6 +26,7 @@ namespace fs = std::filesystem;
 
 namespace {
 
+// The made-up device and what the USB code did to it.
 struct Fake {
     std::string root;           // holds sys/ and node
     int fd = -1;                // the open device node
@@ -35,9 +36,10 @@ struct Fake {
     int bulk_errno = 0;         // fail the next bulk transfer with this
     std::string holder;         // who has the interface: "", "usbfs" or a kernel driver
     int claims = 0, releases = 0, takeovers = 0, halts = 0, configured = 0;
-    size_t largest = 0;
+    size_t largest = 0;         // the largest bulk transfer asked for (bytes)
 } fake;
 
+// The C library's own function, which the ones below stand in for.
 template <class F>
 F real(const char* name) { return reinterpret_cast<F>(::dlsym(RTLD_NEXT, name)); }
 
@@ -70,7 +72,7 @@ int fake_ioctl(unsigned long req, void* arg) {
                 // A data-out phase may arrive in several transfers; the simulator wants it whole.
                 static Bytes held;
                 held.insert(held.end(), p, p + t->len);
-                if (t->len == 16384) return int(t->len);
+                if (t->len == 16384) return int(t->len);  // a full 16 KiB piece: more follows
                 fake.scanner->write(held);
                 held.clear();
                 return int(t->len);
@@ -134,6 +136,7 @@ void check(bool ok, const char* what) {
     failed += !ok;
 }
 
+// A USB device in the made-up /sys (cfg "": not configured).
 void device(const char* name, const char* vid, const char* pid, const char* bus, const char* dev, const char* cfg) {
     fs::path d = fs::path(fake.root) / "sys" / name;
     fs::create_directories(d);

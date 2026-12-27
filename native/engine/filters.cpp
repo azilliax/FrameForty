@@ -70,6 +70,7 @@ void sliding_extreme(const T* in, T* out, int n, int r, std::vector<int>& dq, Cm
     }
 }
 
+// Separable: rows first, then columns.
 template <class T, class Cmp>
 void filter2d(const T* in, T* out, int h, int w, int r, Cmp better) {
     std::vector<T> tmp(static_cast<size_t>(h) * w), col(static_cast<size_t>(h)), colout(static_cast<size_t>(h));
@@ -108,6 +109,7 @@ Mask erode(const Mask& m, int r) { return ~dilate(~m, r); }
 // ---------------------------------------------------------------- box filters
 
 namespace {
+// Index i mirrored into [0, n) without repeating the edge sample (numpy's "reflect").
 inline int reflect(int i, int n) {
     if (n == 1) return 0;
     int period = 2 * (n - 1);
@@ -158,6 +160,8 @@ Plane box_sum(const Plane& a, int r) {
 
 // ---------------------------------------------------------------- reconstruction
 
+// Each step grows only from the pixels added in the previous one, which gives the same
+// result as Python's repeated dilate(cur, 1) & allowed without rescanning the whole mask.
 Mask reconstruct(const Mask& seeds, const Mask& allowed, int max_iter) {
     int h = seeds.h, w = seeds.w;
     Mask cur = seeds & allowed;
@@ -298,7 +302,7 @@ Plane block_stat_map(const Plane& a, const Mask& valid, int block, const std::fu
             for (int y = by * block; y < std::min(H, (by + 1) * block); y++)
                 for (int x = bx * block; x < std::min(W, (bx + 1) * block); x++)
                     if (valid.at(y, x)) vals.push_back(a.at(y, x));
-            if (int(vals.size()) >= block * block / 8) {
+            if (int(vals.size()) >= block * block / 8) {  // enough valid pixels to trust
                 grid.at(by, bx) = fn(vals);
                 good.push_back(grid.at(by, bx));
             }
@@ -315,6 +319,8 @@ Plane block_stat_map(const Plane& a, const Mask& valid, int block, const std::fu
 
 // ---------------------------------------------------------------- components
 
+// Two passes with union-find: provisional labels from the neighbours already seen (left
+// and the three above), merged where they meet, then renumbered.
 std::vector<int32_t> label(const Mask& m, int& n) {
     int h = m.h, w = m.w;
     std::vector<int32_t> lab(m.size(), 0);
@@ -401,7 +407,9 @@ Image inpaint(const Image& img, const Mask& mask, const Mask* valid, int smooth_
     if (valid) known = known & *valid;
     Plane kf(h, w);
     for (size_t i = 0; i < kf.size(); i++) kf.v[i] = known.v[i];
-    // the radii at which each masked pixel gets filled don't depend on the channel
+    // Normalised convolution at radii 2, 4, ... 256: each masked pixel takes the mean of the
+    // known pixels in the smallest square that has any. The radii at which each masked
+    // pixel gets filled don't depend on the channel.
     std::vector<Plane> dens;
     std::vector<Mask> fill_at;
     {
@@ -410,7 +418,7 @@ Image inpaint(const Image& img, const Mask& mask, const Mask* valid, int smooth_
             Plane den = box_sum(kf, r);
             Mask ok(h, w);
             for (size_t i = 0; i < ok.size(); i++) {
-                ok.v[i] = todo.v[i] && den.v[i] > 0.5f;
+                ok.v[i] = todo.v[i] && den.v[i] > 0.5f;  // at least one known pixel in reach
                 if (ok.v[i]) todo.v[i] = 0;
             }
             dens.push_back(std::move(den));

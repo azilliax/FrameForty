@@ -13,7 +13,8 @@ def decode_line(raw: bytes, g: Geometry, samples: int = 1) -> np.ndarray:
     The scanner sends each line colour-planar: all R samples, then G, then B
     (then IR). 8-bit lines with an odd width carry one pad byte in front of
     each plane. 16-bit samples are big-endian and right-aligned, so they are
-    shifted up to use the full 16-bit range (as SANE does).
+    shifted up to use the full 16-bit range (as SANE does). With multi-sampling
+    each line holds `samples` such sets of planes, which are averaged.
 
     Returns an array of shape (width, n_colors), dtype uint8 or uint16.
     """
@@ -75,6 +76,7 @@ def gamma_8bit(rgb: np.ndarray, full_scale: int, gamma: float = 2.2) -> np.ndarr
 
 def write_tiff(path: str, img: np.ndarray, dpi: int | None = None, description: str = "",
                icc: bytes | None = None) -> None:
+    """Write an RGB or single-channel TIFF, with resolution, description and ICC profile if given."""
     import tifffile
 
     photometric = "rgb" if img.ndim == 3 and img.shape[2] == 3 else "minisblack"
@@ -88,6 +90,7 @@ def write_tiff(path: str, img: np.ndarray, dpi: int | None = None, description: 
 
 
 def write_png(path: str, img8: np.ndarray) -> None:
+    """Write an 8-bit image as PNG."""
     from PIL import Image
 
     Image.fromarray(img8).save(path)

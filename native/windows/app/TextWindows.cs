@@ -13,8 +13,9 @@ namespace FrameForty
 {
     static class TextWindows
     {
-        static Window help;
+        static Window help;  // the open Help window, if any: there's only ever one
 
+        /// The text of an embedded Resources\NAME.txt, or a line saying it's missing.
         public static string Load(string name)
         {
             using (var s = Assembly.GetExecutingAssembly().GetManifestResourceStream("FrameForty." + name + ".txt"))
@@ -54,6 +55,7 @@ namespace FrameForty
             return doc;
         }
 
+        /// Opens the Help window, or brings it forward if it's open.
         public static void ShowHelp(Window owner)
         {
             if (help != null)
@@ -80,6 +82,7 @@ namespace FrameForty
             help.Show();
         }
 
+        // the app icon's largest size, for the About box
         static ImageSource LargestIcon()
         {
             var dec = System.Windows.Media.Imaging.BitmapDecoder.Create(new Uri("pack://application:,,,/Resources/FrameForty.ico"),
@@ -92,6 +95,7 @@ namespace FrameForty
 
         public static void ShowAbout(Window owner) { CreateAbout(owner).ShowDialog(); }
 
+        /// The About box: icon, name, version (AssemblyInformationalVersion) and About.txt.
         public static Window CreateAbout(Window owner)
         {
             var version = Assembly.GetExecutingAssembly().GetCustomAttribute<AssemblyInformationalVersionAttribute>();
@@ -134,6 +138,7 @@ namespace FrameForty
             return w;
         }
 
+        /// For the snapshot hook.
         public static Window HelpWindow { get { return help; } }
     }
 }
