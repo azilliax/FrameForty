@@ -18,10 +18,16 @@ struct LogLine: Identifiable {
 }
 
 /// Shared with the C callbacks: the cancel flag and where progress goes. `cancelled` is set
-/// on the main thread and read by the job's thread and the engine's progress callback.
+/// on the main thread and read by the job's thread and the engine's progress callback, so it
+/// is kept behind a lock (the Windows app's is volatile, the Linux app's std::atomic).
 final class JobContext: @unchecked Sendable {
     weak var model: ScannerModel?
-    var cancelled = false
+    private let lock = NSLock()
+    private var cancelledValue = false
+    var cancelled: Bool {
+        get { lock.withLock { cancelledValue } }
+        set { lock.withLock { cancelledValue = newValue } }
+    }
     init(model: ScannerModel) { self.model = model }
 }
 
