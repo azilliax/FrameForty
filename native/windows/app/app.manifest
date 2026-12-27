@@ -3,7 +3,7 @@
 <!-- The app's Windows manifest: runs with the user's rights (the driver helper asks for more
      itself), on Windows 10 and 11, per-monitor DPI aware, long paths allowed. -->
 <assembly manifestVersion="1.0" xmlns="urn:schemas-microsoft-com:asm.v1">
-  <assemblyIdentity version="0.5.0.0" name="FrameForty.app" />
+  <assemblyIdentity version="0.6.0.0" name="FrameForty.app" />
   <trustInfo xmlns="urn:schemas-microsoft-com:asm.v2">
     <security>
       <requestedPrivileges xmlns="urn:schemas-microsoft-com:asm.v3">
