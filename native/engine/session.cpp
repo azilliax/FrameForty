@@ -11,7 +11,7 @@ std::unique_ptr<Coolscan> connect_scanner(const OpenOptions& o) {
     std::unique_ptr<Transport> t;
     double poll = 1.0;
     if (o.simulate) {
-        t = std::make_unique<SimulatedLS40>(o.sim);
+        t = std::make_unique<SimulatedScanner>(o.sim);
         poll = 0.01;
     } else {
         t = open_usb(30000, o.trace, o.quiet);

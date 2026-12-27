@@ -182,7 +182,7 @@ namespace FrameForty
         }
 
         /// What's in the scanner, asked quickly (for batch scanning): the adapter's firmware
-        /// name ("Mount" = MA-20 slides, "6Strip" = SA-21, "" unknown) and whether film is in.
+        /// name ("Mount" = slide mount adapter, "6Strip" = SA-21, "" unknown) and whether film is in.
         public static int MediaCheck(Connection c, out string adapterName, out bool filmLoaded, out string error)
         {
             IntPtr buf = AllocZeroed(Marshal.SizeOf(typeof(NativeMedia)));
@@ -224,7 +224,7 @@ namespace FrameForty
             public int Film = -1;    // -1 detect, 0 slide, 1 negative
             public int Rotate;
             public bool Infrared, Color, Dust, KeepRaw;
-            public bool SlidesOnly;  // refuse unless the MA-20 slide mount adapter is in (batch scanning)
+            public bool SlidesOnly;  // refuse unless the slide mount adapter ("Mount") is in (batch scanning)
             public bool StripPreview = true;
             public double ExposureEv;  // stops on top of the metered exposure
             public string OutPath;

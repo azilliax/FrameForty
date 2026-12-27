@@ -189,9 +189,11 @@ struct Sidebar: View {
                 .pickerStyle(.segmented)
                 .labelsHidden()
                 .help("Film type: Auto detects slides and colour or black-and-white negatives")
-                Picker("Resolution", selection: $model.dpi) {
-                    Text("2900 dpi (full)").tag(0)
-                    ForEach(model.dpis.dropFirst(), id: \.self) { Text("\($0) dpi").tag($0) }
+                Picker("Resolution", selection: $model.step) {
+                    ForEach(1...10, id: \.self) { n in
+                        // verbatim: as before, "2900 dpi", not a localised "2,900 dpi"
+                        Text(verbatim: n == 1 ? "\(model.maxDpi) dpi (full)" : "\(model.maxDpi / n) dpi").tag(n)
+                    }
                 }
                 Picker("Rotate", selection: $model.rotate) {
                     Text("None").tag(0)

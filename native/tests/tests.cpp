@@ -6,6 +6,7 @@
 #include <string>
 #include <chrono>
 #include <filesystem>
+#include <tuple>
 #include <vector>
 
 #include "../engine/capi.h"
@@ -64,12 +65,65 @@ int main() {
         CHECK(cs->info.resolutions().front() == 2900);
     });
 
+    test("open and identify the simulated LS-50 and LS-5000 (MA-21, 4000 dpi)", [](bool& ok) {
+        for (auto [name, model, bits] : {std::tuple{"LS-50", "LS50", 14}, std::tuple{"LS-5000", "LS5000", 16}}) {
+            SimOptions o;
+            o.model = name;
+            auto cs = sim(o);
+            CHECK(cs->info.model == model);
+            CHECK(cs->info.maxbits == bits);
+            CHECK(cs->info.resx_max == 4000 && cs->info.resx_min == 200);
+            CHECK(cs->info.adapter == "Mount");
+            CHECK(cs->info.adapter_desc() == "MA-21 slide mount adapter");
+        }
+        CHECK(sim()->info.adapter_desc() == "MA-20 slide mount adapter");
+    });
+
+    test("the apps' resolutions (max / 1..10) are scanned as given, on every model", [](bool& ok) {
+        for (const char* name : {"LS-40", "LS-50", "LS-5000"}) {
+            SimOptions o;
+            o.model = name;
+            auto cs = sim(o);
+            for (int n = 1; n <= 10; n++) {
+                ScanSettings s;
+                s.resolution = cs->info.resx_max / n;
+                CHECK(cs->geometry(s).real_resx == *s.resolution);
+            }
+        }
+    });
+
+    test("LS-50 / LS-5000: a full-depth scan with dust removal and colour correction", [](bool& ok) {
+        for (const char* name : {"LS-50", "LS-5000"}) {
+            OpenOptions oo;
+            oo.simulate = true;
+            oo.sim.model = name;
+            oo.sim.brightness = 1.6;
+            ScanJob j;
+            j.dpi = 800;
+            j.dust = j.color = true;
+            j.out = tmp((std::string(name) + ".tif").c_str());
+            JobResult r = run_scan(oo, j);
+            cs::Image fin = cs::read_tiff(cs::path_stem(j.out) + "_final.tif");
+            CHECK(fin.w == 800 && fin.c == 3);
+            for (const char* f : {".tif", "_ir.tif", "_final.tif"}) std::remove((cs::path_stem(j.out) + f).c_str());
+        }
+    });
+
+    test("LS-50 / LS-5000: the simulator takes slides only (no SA-21)", [](bool& ok) {
+        SimOptions o;
+        o.model = "LS-50";
+        o.n_frames = 6;
+        bool refused = false;
+        try { sim(o); } catch (const std::invalid_argument&) { refused = true; }
+        CHECK(refused);
+    });
+
     test("strip adapter: frame offset is the firmware's slot (boundaryy)", [](bool& ok) {
         SimOptions o;
         o.n_frames = 6;
         auto cs = sim(o);
         CHECK(cs->info.is_strip_adapter());
-        CHECK(cs->info.frame_offset == SimulatedLS40::BOUNDARY_Y);
+        CHECK(cs->info.frame_offset == sim_model("LS-40")->boundary_y);
     });
 
     test("scan reads whole lines in batches, with DMA-burst short reads", [](bool& ok) {

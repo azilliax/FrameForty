@@ -29,7 +29,7 @@ namespace {
 struct Fake {
     std::string root;           // holds sys/ and node
     int fd = -1;                // the open device node
-    std::unique_ptr<SimulatedLS40> scanner;
+    std::unique_ptr<SimulatedScanner> scanner;
     SimOptions options;
     int open_errno = 0;         // fail opening the node with this
     int bulk_errno = 0;         // fail the next bulk transfer with this
@@ -101,7 +101,7 @@ int open(const char* path, int flags, ...) {
     std::string p = path;
     if (p == NODE) {
         if (fake.open_errno) { errno = fake.open_errno; return -1; }
-        fake.scanner = std::make_unique<SimulatedLS40>(fake.options);
+        fake.scanner = std::make_unique<SimulatedScanner>(fake.options);
         return fake.fd = f((fake.root + "/node").c_str(), O_RDONLY | O_CLOEXEC);
     }
     if (p.compare(0, SYS.size(), SYS) == 0) p = fake.root + "/sys" + p.substr(SYS.size());

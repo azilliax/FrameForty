@@ -28,7 +28,7 @@ final class ScannerModel: ObservableObject {
     @Published var folder: URL { didSet { UserDefaults.standard.set(folder.path, forKey: "folder"); refreshFiles() } }
     @Published var name = ""
     @Published var film: FilmChoice = .auto
-    @Published var dpi = 0                  // 0 = full resolution
+    @Published var step = 1                 // resolution: the scanner's maximum divided by this (1 = full)
     @Published var rotate = 0
     @Published var dust = true              // infrared dust removal (B&W: from the picture)
     @Published var color = true
@@ -55,7 +55,21 @@ final class ScannerModel: ObservableObject {
     @Published var busy = false
     @Published var stage = ""
     @Published var fraction: Double = -1
-    @Published var status: cs_status?
+    @Published var status: cs_status? {
+        didSet {  // kept after the scanner goes, so the menus don't change under the user
+            guard let s = status, s.max_dpi > 0 else { return }
+            maxDpi = Int(s.max_dpi)
+            mountAdapter = Self.mountAdapter(Self.string(s.scanner))
+        }
+    }
+    /// The last scanner's full resolution (the LS-40's until one has been found): the
+    /// Resolution menu offers it divided by 1 to 10, the steps the scanner can take.
+    @Published private(set) var maxDpi = 2900
+    /// The last scanner's slide mount adapter: MA-20 on the LS-40, MA-21 on the LS-50 and LS-5000.
+    @Published private(set) var mountAdapter = "MA-20"
+    nonisolated static func mountAdapter(_ scanner: String) -> String {
+        scanner.isEmpty || scanner.contains("LS-40") ? "MA-20" : "MA-21"
+    }
     @Published var statusText = "Press Check to find the scanner."
     @Published var log: [LogLine] = []
     @Published var shown: URL?
@@ -64,7 +78,7 @@ final class ScannerModel: ObservableObject {
     @Published var errorTitle = "Something went wrong"
     @Published var showLog = false          // hidden at launch
     @Published var showThumbnails = false   // the strip of recent scans, hidden at launch
-    /// Batch scanning (Scanner > Batch Scan Slides): each slide put in the MA-20 is scanned
+    /// Batch scanning (Scanner > Batch Scan Slides): each slide put in the slide mount adapter is scanned
     /// with the settings as they were when it started, which stay locked until it stops.
     @Published private(set) var batch = false
     @Published private(set) var batchCount = 0
@@ -72,7 +86,6 @@ final class ScannerModel: ObservableObject {
 
     private var job: JobContext?
     private var checkWhenIdle = false  // look at the scanner again once the running job has ended
-    let dpis = [2900, 1450, 966, 725, 580, 483, 414, 362, 322, 290]
 
     init() {
         let saved = UserDefaults.standard.string(forKey: "folder")
@@ -207,7 +220,7 @@ final class ScannerModel: ObservableObject {
 
     private func scanParams(preview: Bool) -> ScanParams {
         let filmCode: Int32 = film == .auto ? -1 : film == .negative ? 1 : 0
-        return ScanParams(preview: preview, dpi: preview ? 0 : dpi, film: preview && film == .auto ? 0 : filmCode,
+        return ScanParams(preview: preview, dpi: preview || step <= 1 ? 0 : maxDpi / step, film: preview && film == .auto ? 0 : filmCode,
                           rotate: rotate, dust: dust && !preview, color: color && !preview, keepRaw: keepRaw,
                           exposureEv: Double(exposureHalfStops) / 2)  // previews too, to see its effect
     }
@@ -248,7 +261,7 @@ final class ScannerModel: ObservableObject {
 
     // MARK: batch scanning
 
-    /// Batch scanning is offered only when the last check found the MA-20 slide mount
+    /// Batch scanning is offered only when the last check found the slide mount
     /// adapter (it's checked again when it starts, on every poll and in every scan).
     var batchAvailable: Bool { status.map { Self.string($0.adapter_name) == "Mount" } ?? false }
 
@@ -258,7 +271,7 @@ final class ScannerModel: ObservableObject {
     }
 
     /// Watches the scanner and scans each slide put in, with the settings as they are now,
-    /// until stopped (Cancel or the menu item). Only with the MA-20 slide mount adapter: it
+    /// until stopped (Cancel or the menu item). Only with the slide mount adapter: it
     /// checks that before starting, on every poll and in every scan (the engine refuses a
     /// scan with any other adapter). A slide already in is scanned at once; after each scan
     /// the slide must be taken out before the next one counts, so none is scanned twice.
@@ -289,7 +302,7 @@ final class ScannerModel: ObservableObject {
             while !ctx.cancelled && Date() < end { Thread.sleep(forTimeInterval: 0.1) }
         }
 
-        // The MA-20, and nothing else, before anything is scanned.
+        // The slide mount adapter, and nothing else, before anything is scanned.
         say("Checking the scanner")
         var st = cs_status()
         let rc = withUnsafePointer(to: conn) { cs_check($0, &st) }
@@ -304,8 +317,9 @@ final class ScannerModel: ObservableObject {
             onMain {
                 self.status = st
                 self.statusText = self.describe(st)
-                self.showError("Batch scanning works only with the MA-20 slide mount adapter, and the scanner has "
-                               + "\(has). Put in the MA-20, press Check, then turn on batch scanning again.",
+                let mount = self.mountAdapter
+                self.showError("Batch scanning works only with the \(mount) slide mount adapter, and the scanner has "
+                               + "\(has). Put in the \(mount), press Check, then turn on batch scanning again.",
                                title: "Batch Scanning Needs the Slide Adapter")
             }
             return
@@ -350,7 +364,7 @@ final class ScannerModel: ObservableObject {
             let now = Self.string(m.adapter_name)
             if !now.isEmpty && now != "Mount" {
                 onMain {
-                    self.showError("The slide mount adapter (MA-20) was taken out, so batch scanning stopped.",
+                    self.showError("The slide mount adapter (\(self.mountAdapter)) was taken out, so batch scanning stopped.",
                                    title: "Batch Scanning Stopped")
                 }
                 return
@@ -552,7 +566,7 @@ final class ScannerModel: ObservableObject {
             + (s.focus >= 0 ? "; focus \(s.focus)" : ""))
         var adapter: String
         switch Self.string(s.adapter_name) {
-        case "Mount": adapter = "MA-20 slides"
+        case "Mount": adapter = "\(Self.mountAdapter(Self.string(s.scanner))) slides"
         case "6Strip": adapter = "SA-21 strip"
         case "": adapter = "no adapter"
         default: adapter = Self.string(s.adapter)
