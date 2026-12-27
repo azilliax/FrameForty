@@ -376,8 +376,16 @@ int Coolscan::autofocus(int x, int y) {
 
 // ---------------------------------------------------------------- geometry
 
+// Geometry and boundaries are worked out from the resolutions and device unit the scanner
+// reports: without them (before full_inquiry) every division by them would be by zero.
+static void need_inquiry(const DeviceInfo& i) {
+    if (i.resx_max <= 0 || i.resy_max <= 0)
+        throw CoolscanError("the scanner's details haven't been read yet (full_inquiry)");
+}
+
 Geometry Coolscan::geometry(const ScanSettings& s) const {
     const DeviceInfo& i = info;
+    need_inquiry(i);
     Geometry g;
     g.real_depth = s.preview ? 8 : s.depth;
     if (g.real_depth > i.maxbits)
@@ -423,6 +431,7 @@ Geometry Coolscan::geometry(const ScanSettings& s) const {
 // in device units).
 void Coolscan::set_boundary(const ScanSettings& s) {
     const DeviceInfo& i = info;
+    need_inquiry(i);
     scanner_ready(READY);
     uint32_t n = 4 + uint32_t(i.n_frames) * 16;
     Bytes cdb = from_hex("2a 00 88 00 00 03");

@@ -359,7 +359,8 @@ void show_help() {
     GtkTextBuffer* b = gtk_text_view_get_buffer(v);
     gtk_text_buffer_create_tag(b, "title", "weight", PANGO_WEIGHT_BOLD, "scale", 1.3, nullptr);
     gtk_text_buffer_create_tag(b, "heading", "weight", PANGO_WEIGHT_BOLD, "scale", 1.1, nullptr);
-    char** lines = g_strsplit(g_strchomp(g_strdup(frameforty_help_txt)), "\n", -1);
+    g_autofree char* text = g_strchomp(g_strdup(frameforty_help_txt));  // freed on return
+    char** lines = g_strsplit(text, "\n", -1);
     for (int i = 0; lines[i]; i++) {
         std::string s = lines[i];
         bool heading = (i == 0 || !lines[i - 1][0]) && !s.empty() && s.size() < 40 && s[0] != '-' &&
@@ -391,7 +392,8 @@ GtkWidget* show_about() {
         g_object_unref(logo);
     }
     g_bytes_unref(png);
-    gtk_about_dialog_set_comments(a, g_strchomp(g_strdup(frameforty_about_txt)));
+    g_autofree char* about = g_strchomp(g_strdup(frameforty_about_txt));  // the dialog copies it
+    gtk_about_dialog_set_comments(a, about);
     gtk_about_dialog_set_license_type(a, GTK_LICENSE_GPL_2_0_ONLY);
     gtk_window_set_transient_for(GTK_WINDOW(d), GTK_WINDOW(ui.window));
     gtk_window_present(GTK_WINDOW(d));

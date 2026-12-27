@@ -67,6 +67,17 @@ int main() {
         CHECK(cs->info.resolutions().front() == 2900);
     });
 
+    test("scan geometry before the scanner's details are read: an error, not a division by 0", [](bool& ok) {
+        Coolscan cs(std::make_unique<SimulatedScanner>());
+        bool threw = false;
+        try {
+            cs.geometry(ScanSettings{});
+        } catch (const CoolscanError&) {
+            threw = true;
+        }
+        CHECK(threw);
+    });
+
     test("open and identify the simulated LS-50 and LS-5000 (MA-21, 4000 dpi)", [](bool& ok) {
         for (auto [name, model, bits] : {std::tuple{"LS-50", "LS50", 14}, std::tuple{"LS-5000", "LS5000", 16}}) {
             SimOptions o;

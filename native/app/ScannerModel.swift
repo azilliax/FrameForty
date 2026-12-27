@@ -589,7 +589,8 @@ final class ScannerModel: ObservableObject {
             showError("Connect the scanner, switch it on and wait about 30 seconds, then press Check.",
                       title: "Scanner Not Found")
         } else {
-            showError(message)
+            // As the Windows and Linux apps: an error with no text still says something.
+            showError(message.isEmpty ? "The scanner reported an error. The log has details." : message)
         }
     }
 
